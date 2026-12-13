@@ -943,7 +943,8 @@ def _run_course_urls(mgr: "AccountManager", urls_queue: list[str], show_browser:
         with sync_playwright() as playwright:
             browser = launch_browser(playwright, headless=not show_browser)
             try:
-                context = browser.new_context(**_CONTEXT_OPTS)
+                # 有頭：頁面大小跟著視窗走（不固定 1280x720），視窗被嵌進應用程式縮放時內容才會跟著變
+                context = browser.new_context(**_CONTEXT_OPTS, **({"no_viewport": True} if show_browser else {}))
                 attach_context_logging(context)
                 if pw_cookies:
                     context.add_cookies(pw_cookies)

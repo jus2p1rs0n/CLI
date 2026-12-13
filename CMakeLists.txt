@@ -15,6 +15,7 @@ add_executable(coolqml WIN32
     conpty.cpp
     qml_pty_bridge.cpp
     native.cpp
+    window_host.cpp
 )
 target_link_libraries(coolqml PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick

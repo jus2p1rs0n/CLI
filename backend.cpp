@@ -161,7 +161,7 @@ void Backend::applyDefaults() {
     def("terminalCursor", "#52ffe1"); def("terminalText", "#ddfff8"); def("terminalBg", "#06231f");
     def("systemProxy", true); def("sidebarMode", "click"); def("fontSize", 14); def("terminalFontSize", 13);
     def("invertText", false); def("restoreSession", true); def("reportAutoRefresh", false); def("reportInterval", 60); def("uiScale", 100); def("startPage", 0); def("terminalDock", "bottom"); def("reportThreshold", 720); def("showThreshold", true); def("showPractice", true);
-    def("showStatusBar", true); def("showNavLabels", true); def("exportFormat", "csv"); def("reportSort", "oldest");
+    def("showStatusBar", true); def("showNavLabels", true); def("exportFormat", "csv"); def("reportSort", "oldest"); def("reportFlash", "#ffb300"); def("kindAuto", false); def("kindAudience", "技高"); def("kindDeep", 0); def("kindNoRecordCat", "無紀錄");
     def("lockMinutes", 10); def("autoLock", false); def("trayOnClose", false); def("terminalFont", "Cascadia Mono");
     def("settingsOrder", QVariantList{ "appearance", "terminal", "workspace", "reports", "cli", "network", "privacy" });
     if (!m_settings.contains("cliColors")) {
@@ -541,9 +541,26 @@ void Backend::reloadReports() {
         QJsonObject r = v.toObject();
         QVariantMap m;
         m["month"] = r.value("month").toString();
-        m["platform"] = r.value("platform").toInt();
-        m["video"] = r.value("video").toInt();
-        m["practice"] = r.value("practice").toInt();
+        // 數值以分鐘為單位（可帶小數，保留秒）；舊快取沒有秒欄位就沿用分鐘
+        for (const char *f : { "platform", "video", "practice" }) {
+            const QString k = QLatin1String(f), sec = k + QLatin1String("Sec"), text = k + QLatin1String("Text");
+            m[k] = r.contains(sec) ? r.value(sec).toInt() / 60.0 : double(r.value(k).toInt());
+            m[text] = r.value(text).toString();
+        }
+        out.append(m);
+    }
+    // 網站不列出還沒有時數的月份：本月缺席時補一筆全 0。
+    // 只有本月抓過的資料才補——上個月以前抓的資料看不出本月到底有沒有時數，不能編成 0。
+    const QString month = QDate::currentDate().toString(QStringLiteral("yyyy-MM"));
+    bool hasMonth = false;
+    for (const QVariant &v : out) if (v.toMap().value("month").toString() == month) hasMonth = true;
+    if (!hasMonth && entry.value("fetchedAt").toString().startsWith(month)) {
+        QVariantMap m;
+        m["month"] = month;
+        for (const char *f : { "platform", "video", "practice" }) {
+            m[QLatin1String(f)] = 0.0;
+            m[QLatin1String(f) + QStringLiteral("Text")] = QStringLiteral("00小時 00分 00秒");
+        }
         out.append(m);
     }
     m_reports = out;
@@ -874,11 +891,14 @@ void Backend::exportReport(const QVariant &a0) {
         for (const auto &v : m_reports) arr.append(QJsonObject::fromVariantMap(v.toMap()));
         f.write(QJsonDocument(arr).toJson(QJsonDocument::Indented));
     } else if (fmt == "csv") {
-        QStringList rows; rows << "month,platform,video,practice,total";
+        QStringList rows; rows << "month,platform,video,practice,total,platform_text,video_text,practice_text";
         for (const auto &v : m_reports) {
             QVariantMap r = v.toMap();
-            int platform = r.value("platform").toInt(), video = incVideo ? r.value("video").toInt() : 0, practice = r.value("practice").toInt();
-            rows << QString("%1,%2,%3,%4,%5").arg(r.value("month").toString()).arg(platform).arg(video).arg(practice).arg(platform + video);
+            const double platform = r.value("platform").toDouble(), video = incVideo ? r.value("video").toDouble() : 0,
+                         practice = r.value("practice").toDouble();
+            auto num = [](double x) { return QString::number(x, 'g', 10); };
+            rows << QStringList{ r.value("month").toString(), num(platform), num(video), num(practice), num(platform),
+                                 r.value("platformText").toString(), r.value("videoText").toString(), r.value("practiceText").toString() }.join(',');
         }
         f.write((rows.join("\n")+"\n").toUtf8());
     } else {
@@ -886,9 +906,11 @@ void Backend::exportReport(const QVariant &a0) {
         QStringList lines; lines << QStringLiteral("學習時間 · ")+name << QString(34, QChar('='));
         for (const auto &v : m_reports) {
             QVariantMap r = v.toMap();
-            lines << QString("%1  平台 %2  影片 %3  練習 %4")
-                     .arg(r.value("month").toString()).arg(r.value("platform").toInt())
-                     .arg(r.value("video").toInt()).arg(r.value("practice").toInt());
+            auto txt = [&r](const char *f) {
+                const QString t = r.value(QLatin1String(f) + QStringLiteral("Text")).toString();
+                return t.isEmpty() ? QString::number(r.value(QLatin1String(f)).toInt()) + QStringLiteral(" 分") : t;
+            };
+            lines << QStringLiteral("%1  平台 %2  影片 %3  練習 %4").arg(r.value("month").toString(), txt("platform"), txt("video"), txt("practice"));
         }
         if (!m_reportSource.isEmpty()) lines << "" << QStringLiteral("來源：")+m_reportSource << QStringLiteral("更新：")+m_reportUpdated;
         f.write((lines.join("\n")+"\n").toUtf8());

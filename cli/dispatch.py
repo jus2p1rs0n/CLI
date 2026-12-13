@@ -16,6 +16,7 @@ from .colorpicker import *
 from .commands.account import *
 from .commands.time_report import *
 from .commands.urls import *
+from .commands.linkkind import cmd_kind
 from .security import *
 
 HELP_FLAGS = ("-h", "--help", "/help")
@@ -27,6 +28,7 @@ _ALIASES: dict[str, tuple[str, str]] = {
     "-g": ("go", "go"), "--go": ("go", "go"),
     "-u": ("url", "url"), "--url": ("url", "url"), "--visit": ("url", "url"),
     "-t": ("time", "time"), "--time": ("time", "time"),
+    "-k": ("kind", "kind"), "--kind": ("kind", "kind"),
     "-n": ("name", "name"), "--name": ("name", "name"), "--rename": ("name", "name"),
     "-c": ("color", "color"), "--color": ("color", "color"), "--colour": ("color", "color"), "--colors": ("color", "color"),
     "-A": ("all", "all"), "--ALL": ("all", "all"),
@@ -83,6 +85,8 @@ def _invoke(mgr, kind: str, args: list[str]) -> bool:
         cmd_url(mgr, args)
     elif kind == "time":
         cmd_time(mgr, args)
+    elif kind == "kind":
+        cmd_kind(mgr, args)
     elif kind == "name":
         cmd_name(mgr, args)
     elif kind == "color":

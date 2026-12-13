@@ -90,6 +90,8 @@ class Backend : public QObject
     Q_PROPERTY(QVariantList courses READ courses NOTIFY coursesChanged)
     Q_PROPERTY(QVariantList reports READ reports NOTIFY reportsChanged)
     Q_PROPERTY(bool reportBusy READ reportBusy)
+    Q_PROPERTY(QVariantMap linkKinds READ linkKinds NOTIFY linkKindsChanged)
+    Q_PROPERTY(bool kindBusy READ kindBusy NOTIFY linkKindsChanged)
     Q_PROPERTY(QString reportError READ reportError)
     Q_PROPERTY(QString reportUpdated READ reportUpdated)
     Q_PROPERTY(QString reportSource READ reportSource)
@@ -142,6 +144,8 @@ public:
     QVariantList accounts() const;
     QVariantList courses() const;
     QVariantList reports() const;
+    QVariantMap linkKinds() const { return m_linkKinds; }
+    bool kindBusy() const { return m_kindBusy; }
     bool reportBusy() const;
     QString reportError() const;
     QString reportUpdated() const;
@@ -168,6 +172,7 @@ signals:
     void cookieChecked();
     void coolScriptChanged();
     void coursesChanged();
+    void linkKindsChanged();
     void darkChanged();
     void dataDirChanged();
     void debugSectionChanged();
@@ -247,6 +252,9 @@ public slots:
     void applyTheme(const QVariant &a0, const QVariant &a1, const QVariant &a2);
     void saveWindowGeometry(const QVariant &a0, const QVariant &a1, const QVariant &a2, const QVariant &a3);
     void select(const QVariant &a0);
+    void reloadLinkKinds();
+    void checkLinkKinds(const QVariant &email, const QVariant &deep, const QVariant &audience, const QVariant &scope);
+    void moveCourses(const QVariant &urls, const QVariant &category);
     void refreshReports();
     void addAccount(const QVariant &a0, const QVariant &a1, const QVariant &a2, const QVariant &a3);
     void renameAccount(const QVariant &a0, const QVariant &a1);
@@ -367,6 +375,8 @@ private:
     QVariantList m_reports;
     QVariantList m_sessions;
     QVariantList m_courses;
+    QVariantMap m_linkKinds;
+    bool m_kindBusy = false;
     QVariantList m_variants;
     QVariantList m_seeds;
     QVariantList m_themes;

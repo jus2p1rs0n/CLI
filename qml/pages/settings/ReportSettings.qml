@@ -8,7 +8,13 @@ Column {
     width: parent ? parent.width : 0
     spacing: M3.gap
 
-    readonly property var current: Backend.reports.length > 0 ? Backend.reports[Backend.reports.length - 1] : null
+    readonly property var current: Backend.reports.slice().sort(function (a, b) { return a.month < b.month ? 1 : -1 })[0] || null
+
+    function applyFlash() {
+        var v = flashHex.text.trim()
+        if (/^#[0-9a-fA-F]{6}$/.test(v)) { Backend.updateSetting("reportFlash", v.toLowerCase()); page.notify("閃爍顏色設為 " + v) }
+        else page.notify("格式要是 #RRGGBB，例如 #ffb300")
+    }
 
     // 門檻
     Card {
@@ -59,6 +65,39 @@ Column {
                 }
             }
 
+            Pref {
+                width: parent.width
+                title: "跳轉閃爍顏色"
+                desc: "點圖表月份後，該月那一列閃三次的顏色"
+                icon: "notifications"
+                Row {
+                    spacing: 8
+                    Repeater {
+                        model: ["#ffb300", "#ff583d", "#c04cfd", "#4a78e8", "#00b894", "#ff4fa0"]
+                        delegate: Rectangle {
+                            width: 26; height: 26; radius: 9
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: modelData
+                            readonly property bool chosen: (Backend.settings.reportFlash || "#ffb300") === modelData
+                            border.width: chosen ? 2 : 1
+                            border.color: chosen ? M3.c.onSurface : M3.c.outlineVariant
+                            StateLayer { anchors.fill: parent; radius: 9; onClicked: Backend.updateSetting("reportFlash", modelData) }
+                        }
+                    }
+                }
+            }
+            Row {
+                width: parent.width; spacing: 10
+                Field { id: flashHex; width: 200; label: "自訂閃爍色（#RRGGBB）"; onAccepted: page.applyFlash() }
+                Btn { y: 22; text: "套用"; kind: "tonal"; small: true; onClicked: page.applyFlash() }
+                Rectangle {
+                    y: 26; width: 26; height: 26; radius: 9
+                    color: Backend.settings.reportFlash || "#ffb300"
+                    border.width: 1; border.color: M3.c.outlineVariant
+                }
+                Text { y: 32; text: "目前 " + (Backend.settings.reportFlash || "#ffb300"); color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
+            }
+
             // 門檻預覽
             Rectangle {
                 width: parent.width; height: 78
@@ -70,16 +109,16 @@ Column {
                         width: parent.width
                         Text {
                             text: page.current
-                                  ? page.current.month + " · " + ((page.current.platform + page.current.video) / 60).toFixed(1) + " h"
+                                  ? page.current.month + " · " + ((page.current.platform) / 60).toFixed(1) + " h"
                                   : "尚無報表資料"
                             color: M3.c.onSurface; font.pixelSize: M3.tLabel; font.weight: Font.DemiBold
                         }
                         FillSpacer {}
                         Chip {
                             height: 22
-                            text: page.current ? (page.current.platform + page.current.video >= Backend.settings.reportThreshold ? "已達標" : "未達標") : "未取得"
-                            tone: page.current && page.current.platform + page.current.video >= Backend.settings.reportThreshold ? M3.c.successContainer : M3.c.warningContainer
-                            onTone: page.current && page.current.platform + page.current.video >= Backend.settings.reportThreshold ? M3.c.success : M3.c.warning
+                            text: page.current ? (page.current.platform >= Backend.settings.reportThreshold ? "已達標" : "未達標") : "未取得"
+                            tone: page.current && page.current.platform >= Backend.settings.reportThreshold ? M3.c.successContainer : M3.c.warningContainer
+                            onTone: page.current && page.current.platform >= Backend.settings.reportThreshold ? M3.c.success : M3.c.warning
                         }
                     }
                     Rectangle {
@@ -87,7 +126,7 @@ Column {
                         color: M3.alpha(M3.c.onSurface, 0.08)
                         Rectangle {
                             width: parent.width * (page.current
-                                ? Math.min(1, (page.current.platform + page.current.video) / (Backend.settings.reportThreshold * 1.6))
+                                ? Math.min(1, (page.current.platform) / (Backend.settings.reportThreshold * 1.6))
                                 : 0)
                             height: parent.height; radius: 4; color: M3.c.success
                         }
@@ -99,7 +138,7 @@ Column {
                     }
                     Text {
                         text: "門檻線 " + (Backend.settings.reportThreshold / 60).toFixed(1) + " h · 本月 " +
-                              (page.current ? ((page.current.platform + page.current.video) / 60).toFixed(1) : "—") + " h"
+                              (page.current ? ((page.current.platform) / 60).toFixed(1) : "—") + " h"
                         color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro
                     }
                 }

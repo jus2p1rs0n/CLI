@@ -1,5 +1,8 @@
 // coolqml-rs — 桌面 host：純 C++ + Qt QML/WebEngine，完全不載入 Python 作為 UI。
 // 載入 coolqml-rs 自己的 qml/Main.qml；終端用 xterm.js + QWebEngineView。
+#include "window_host.h"
+#include <QProcess>
+#include <QQuickItem>
 #include <QApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -98,6 +101,9 @@ private:
 
 int main(int argc, char *argv[])
 {
+    // 工作目錄不可依賴啟動方式：從 C:\Windows\System32 啟動（捷徑、搜尋列等）時，QtWebEngine 建立第一個
+    // WebEngineView 會 NOTREACHED 中止整個程式（Qt6WebEngineCore+0x40f96d1，實測 2/2；其他目錄 0/10）。
+    QDir::setCurrent(QDir::homePath());
     // 內嵌終端機（xterm.js）完全用不到 GPU：關掉 Chromium 的 GPU 程序，
     // 避免 GPU 初始化失敗時 Chromium 直接中止整個程式（Qt6WebEngineCore 內部的 0x80000003 當機），也省記憶體。
     // Chromium 的紀錄寫到資料夾的 chromium.log，萬一還是當機可以看到真正原因。
@@ -105,7 +111,7 @@ int main(int argc, char *argv[])
         QString dir = qEnvironmentVariable("COOL_DATA_DIR");
         if (dir.isEmpty()) dir = qEnvironmentVariable("APPDATA") + QStringLiteral("/cool");
         qputenv("QTWEBENGINE_CHROMIUM_FLAGS",
-                QStringLiteral("--disable-gpu --disable-gpu-compositing --enable-logging --log-file=\"%1/chromium.log\" --v=0")
+                QStringLiteral("--disable-gpu --disable-gpu-compositing --enable-logging --log-file=%1/chromium.log --v=0")
                     .arg(dir).toLocal8Bit());
     }
     g_up.start();
@@ -282,6 +288,7 @@ int main(int argc, char *argv[])
     }
     qmlRegisterSingletonInstance<Backend>("Cool", 1, 0, "Backend", backend);
     qmlRegisterType<AvatarView>("Cool", 1, 0, "AvatarView");
+    qmlRegisterType<WindowHost>("Cool", 1, 0, "WindowHost");
     // TerminalView 已改用 xterm.js (WebEngineView)，不再註冊 QPainter 版
 
     // 每個終端分頁的 ConPTY + WebChannel 由 Backend 建立與管理；
@@ -327,7 +334,10 @@ int main(int argc, char *argv[])
         bool shotTerm = !qEnvironmentVariable("COOL_SHOT_TERM").isEmpty();
         QTimer::singleShot(1200, [&, shotPage, shotOut, shotTerm]() {
             QObject *root = engine.rootObjects().isEmpty() ? nullptr : engine.rootObjects().first();
-            if (root && shotPage > 0) root->setProperty("page", shotPage);
+            if (root && qEnvironmentVariableIsSet("COOL_SHOT_PAGE")) root->setProperty("page", shotPage);
+            // 截圖前切到指定帳號（索引從 0 起）
+            if (root && qEnvironmentVariableIsSet("COOL_SHOT_SELECT"))
+                QMetaObject::invokeMethod(backend, "select", Q_ARG(QVariant, QVariant(qEnvironmentVariableIntValue("COOL_SHOT_SELECT"))));
             if (root && !qEnvironmentVariable("COOL_SHOT_ACCT").isEmpty())
                 if (QObject *menu = root->findChild<QObject *>("acctMenu")) QMetaObject::invokeMethod(menu, "open");
             if (root && shotTerm) {
@@ -338,6 +348,32 @@ int main(int argc, char *argv[])
                     QMetaObject::invokeMethod(backend, "startTerminal",
                                               Q_ARG(QVariant, QVariant(QStringLiteral("cmd"))));
             }
+            // 測試：模擬點圖表上的月份（COOL_SHOT_JUMP=2025-03）
+            if (root && !qEnvironmentVariable("COOL_SHOT_JUMP").isEmpty())
+                QTimer::singleShot(700, [root]() {
+                    QQuickWindow *w = qobject_cast<QQuickWindow *>(root);
+                    QList<QQuickItem *> todo;
+                    if (w) todo << w->contentItem();
+                    while (!todo.isEmpty()) {
+                        QQuickItem *it = todo.takeLast();
+                        if (it->objectName() == QLatin1String("pageScroll"))
+                            QMetaObject::invokeMethod(it, "jump", Q_ARG(QVariant, QVariant(qEnvironmentVariable("COOL_SHOT_JUMP"))));
+                        todo << it->childItems();
+                    }
+                });
+            // 截圖前把頁面捲到指定位置（用來檢查畫面下方的版面）
+            if (root && !qEnvironmentVariable("COOL_SHOT_SCROLL").isEmpty())
+                QTimer::singleShot(700, [root]() {
+                    QQuickWindow *w = qobject_cast<QQuickWindow *>(root);
+                    QList<QQuickItem *> todo;
+                    if (w) todo << w->contentItem();
+                    while (!todo.isEmpty()) {   // 走畫面元件樹：Loader 建出的頁面不一定是 QObject 子物件
+                        QQuickItem *it = todo.takeLast();
+                        if (it->objectName() == QLatin1String("pageScroll"))
+                            it->setProperty("contentY", qEnvironmentVariable("COOL_SHOT_SCROLL").toDouble());
+                        todo << it->childItems();
+                    }
+                });
             QTimer::singleShot(shotTerm ? 12000 : 1500, [&, shotOut]() {
                 QObject *r = engine.rootObjects().isEmpty() ? nullptr : engine.rootObjects().first();
                 QQuickWindow *win = qobject_cast<QQuickWindow *>(r);
@@ -371,6 +407,17 @@ int main(int argc, char *argv[])
                         });
                     });
                 });
+            }
+            else if (what == "browser") {
+                // 內嵌瀏覽器測試：由本程式直接啟動一個獨立的 Edge（暫存設定檔、about:blank），它是本程式的後代程序，
+                // 應被 WindowHost 接管。COOL_TEST_BROWSER 可指定瀏覽器路徑。
+                const int nBrowsers = qEnvironmentVariable("COOL_TEST_BROWSERS", "1").toInt();
+                for (int k = 0; k < nBrowsers; ++k)
+                    QTimer::singleShot(3000 + k * 2500, [k]() {
+                        const QString exe = qEnvironmentVariable("COOL_TEST_BROWSER", QStringLiteral("msedge"));
+                        QProcess::startDetached(exe, QStringList() << QStringLiteral("--user-data-dir=") + QDir::tempPath() + QStringLiteral("/coolqml-embed-test") + QString::number(k)
+                                                                   << QStringLiteral("--no-first-run") << QStringLiteral("--new-window") << QStringLiteral("about:blank"));
+                    });
             }
             else if (what == "login")
                 backend->startLogin(qEnvironmentVariable("COOL_TEST_EMAIL"), qEnvironmentVariable("COOL_TEST_PASS"),

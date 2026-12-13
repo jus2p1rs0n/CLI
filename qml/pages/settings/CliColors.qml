@@ -10,8 +10,8 @@ Column {
 
     property string expanded: ""
 
-    readonly property var currentReport: Backend.reports.length > 0 ? Backend.reports[Backend.reports.length - 1] : null
-    readonly property var prevReport: Backend.reports.length > 1 ? Backend.reports[Backend.reports.length - 2] : null
+    readonly property var currentReport: Backend.reports.slice().sort(function (a, b) { return a.month < b.month ? 1 : -1 })[0] || null
+    readonly property var prevReport: Backend.reports.slice().sort(function (a, b) { return a.month < b.month ? 1 : -1 })[1] || null
 
     function reportLine(r, below) {
         if (!r) return below ? "────────  尚無更多資料  ────────" : "────────  尚無報表資料  ────────"

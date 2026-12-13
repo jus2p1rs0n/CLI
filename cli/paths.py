@@ -60,7 +60,15 @@ def _atomic_write(path: Path, data: str, mode: int = 0o600):
         with open(fd, "w", encoding="utf-8") as f:
             f.write(data)
         Path(tmp).chmod(mode)
-        Path(tmp).replace(path)
+        # Windows：別的程式（桌面應用程式在監看這些檔案）正在讀時，覆蓋會被拒絕；稍等再試
+        for attempt in range(40):
+            try:
+                Path(tmp).replace(path)
+                break
+            except PermissionError:
+                if attempt == 39:
+                    raise
+                time.sleep(0.05)
         try:
             path.chmod(mode)
         except Exception:

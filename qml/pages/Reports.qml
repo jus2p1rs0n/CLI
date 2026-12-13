@@ -9,7 +9,7 @@ Item {
 
     readonly property int threshold: Backend.settings.reportThreshold
     readonly property var acc: Backend.accounts.length > 0 ? Backend.accounts[Backend.selected] : null
-    readonly property int totalMinutes: {
+    readonly property real totalMinutes: {   // 帶小數：秒不能被整數截掉
         var n = 0
         for (var i = 0; i < Backend.reports.length; i++) n += Backend.reports[i].platform
         return n
@@ -27,11 +27,12 @@ Item {
             if (Backend.reports[i].platform > b.platform) b = Backend.reports[i]
         return b
     }
-    readonly property var current: Backend.reports.length > 0 ? Backend.reports[Backend.reports.length - 1] : null
+    readonly property var current: Backend.reports.slice().sort(function (a, b) { return a.month < b.month ? 1 : -1 })[0] || null
     // 依設定排序後的顯示順序（表格與 CLI 預覽共用）
     readonly property var displayReports: {
-        var arr = Backend.reports.slice()
-        return Backend.settings.reportSort === "oldest" ? arr : arr.reverse()
+        // 依月份排序，不依賴後端給的順序（後端已反轉過一次，再 reverse 會變回舊到新）
+        var dir = Backend.settings.reportSort === "oldest" ? 1 : -1
+        return Backend.reports.slice().sort(function (a, b) { return a.month < b.month ? -dir : dir })
     }
     property int exportFormat: Backend.settings.exportFormat === "json" ? 1
                                : Backend.settings.exportFormat === "csv" ? 2 : 0
@@ -41,7 +42,41 @@ Item {
 
     // 網站的原始資料：platform 已是「總時數」(影片+學習)，video 是影片，practice 是學習。
     // 不再把 platform + video 重複相加（那會多算一次影片）。
+    // 時間一律完整顯示到分鐘（資料單位是分鐘）
+    function hm(min) { var t = Math.round((min || 0) * 60), s = t % 60; return Math.floor(t / 3600) + " 小時 " + (Math.floor(t / 60) % 60) + " 分" + (s ? " " + s + " 秒" : "") }
+    function hmShort(min) { var t = Math.round((min || 0) * 60), s = t % 60, m = Math.floor(t / 60) % 60; return Math.floor(t / 3600) + "h" + (m < 10 ? "0" : "") + m + "m" + (s ? (s < 10 ? "0" : "") + s + "s" : "") }
     function total(r) { return r.platform }
+
+    // 點圖表的月份：捲到下面表格的那一列，再用使用者選的顏色閃三次
+    property string flashMonth: ""
+    property bool flashOn: false
+    readonly property color flashColor: Backend.settings.reportFlash || "#ffb300"
+    function jumpTo(month) {
+        var i = displayReports.findIndex(function (r) { return r.month === month })
+        if (i < 0) return
+        jumpAnim.stop(); flashAnim.stop(); flashOn = false
+        flashMonth = month
+        var clamp = function (v, max) { return Math.max(0, Math.min(v, Math.max(0, max))) }
+        var rowTop = clamp(i * 38 - (tscroll.height - 38) / 2, tcol.height - tscroll.height)
+        var cardY = tableCard.mapToItem(scroll.contentItem, 0, 0).y
+        tableMove.to = rowTop
+        pageMove.to = clamp(cardY + tscroll.y + i * 38 - rowTop - (scroll.height - 38) / 2, scroll.contentHeight - scroll.height)
+        jumpAnim.start()
+    }
+    ParallelAnimation {
+        id: jumpAnim
+        NumberAnimation { id: pageMove; target: scroll; property: "contentY"; duration: 350; easing.type: Easing.OutCubic }
+        NumberAnimation { id: tableMove; target: tscroll; property: "contentY"; duration: 350; easing.type: Easing.OutCubic }
+        onFinished: flashAnim.start()
+    }
+    SequentialAnimation {
+        id: flashAnim
+        loops: 3
+        PropertyAction { target: root; property: "flashOn"; value: true }
+        PauseAnimation { duration: 220 }
+        PropertyAction { target: root; property: "flashOn"; value: false }
+        PauseAnimation { duration: 180 }
+    }
     function maxReport() {
         var m = 0
         for (var i = 0; i < Backend.reports.length; i++) m = Math.max(m, total(Backend.reports[i]))
@@ -54,6 +89,8 @@ Item {
 
     Flickable {
         id: scroll
+        objectName: "pageScroll"
+        function jump(month) { root.jumpTo(month) }   // 供截圖測試呼叫
         anchors.fill: parent
         clip: true
         contentHeight: col.height + 48
@@ -166,26 +203,25 @@ Item {
                             color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro
                         }
                     }
-                    Row {
-                        x: 22; y: 92; spacing: 26
-                        Column {
-                            spacing: 1
-                            Text { text: (root.totalMinutes / 60).toFixed(1) + " h"; color: M3.c.onSurface; font.pixelSize: 26; font.weight: Font.DemiBold }
-                            Text { text: Backend.reports.length + " 個月總時數"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
-                        }
-                        Column {
-                            spacing: 1
-                            Text { text: root.metCount + " / " + Backend.reports.length; color: M3.c.onSurface; font.pixelSize: 26; font.weight: Font.DemiBold }
-                            Text { text: "達標月份"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
-                        }
-                        Column {
-                            spacing: 1
-                            Text { text: (root.best ? (root.total(root.best) / 60).toFixed(1) : "0") + " h"; color: M3.c.onSurface; font.pixelSize: 26; font.weight: Font.DemiBold }
-                            Text { text: "最佳 " + (root.best ? root.best.month : ""); color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
+                    // 標籤在左、數值在右：含秒的長時間字串也放得下
+                    Column {
+                        x: 22; y: 84; width: parent.width - 44; spacing: 8
+                        Repeater {
+                            model: [
+                                { l: Backend.reports.length + " 個月總時數", v: root.hm(root.totalMinutes) },
+                                { l: "最佳 " + (root.best ? root.best.month : ""),
+                                  v: root.best ? (root.best.platformText || root.hm(root.total(root.best))) : "—" },
+                                { l: "達標月份", v: root.metCount + " / " + Backend.reports.length }
+                            ]
+                            delegate: Item {
+                                width: parent.width; height: 26
+                                Text { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: modelData.l; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
+                                Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: modelData.v; color: M3.c.onSurface; font.pixelSize: 20; font.weight: Font.DemiBold }
+                            }
                         }
                     }
                     Chip {
-                        x: 22; y: 156
+                        anchors.right: parent.right; anchors.rightMargin: 22; y: 20
                         text: root.current && root.total(root.current) >= root.threshold ? "本期已達門檻" : "本期未達門檻"
                         icon: root.current && root.total(root.current) >= root.threshold ? "verified" : "pending"
                         tone: root.current && root.total(root.current) >= root.threshold ? M3.c.successContainer : M3.c.errorContainer
@@ -200,7 +236,7 @@ Item {
                     Column {
                         x: 22; y: 20; spacing: 4
                         Text { text: "本期進度"; color: M3.alpha(M3.c.onPrimaryContainer, 0.75); font.pixelSize: M3.tMicro; font.weight: Font.Bold; font.letterSpacing: 1 }
-                        Text { id: monthTotalText; text: root.current ? (root.total(root.current) / 60).toFixed(1) + " h" : "—"; color: M3.c.onPrimaryContainer; font.pixelSize: 34; font.weight: Font.DemiBold }
+                        Text { id: monthTotalText; width: parent.parent.width - 44; fontSizeMode: Text.HorizontalFit; minimumPixelSize: 16; text: root.current ? root.hm(root.total(root.current)) : "—"; color: M3.c.onPrimaryContainer; font.pixelSize: 34; font.weight: Font.DemiBold }
                         Text {
                             text: root.current ? root.current.month + " · 門檻 " + (root.threshold / 60).toFixed(0) + " h" : ""
                             color: M3.alpha(M3.c.onPrimaryContainer, 0.78); font.pixelSize: M3.tMicro
@@ -222,7 +258,7 @@ Item {
                     Text {
                         x: 22; y: 162
                         visible: root.current !== null
-                        text: root.current ? "還差 " + Math.max(0, (root.threshold - root.total(root.current)) / 60).toFixed(1) + " 小時" : ""
+                        text: root.current ? "還差 " + root.hm(Math.max(0, root.threshold - root.total(root.current))) : ""
                         color: M3.alpha(M3.c.onPrimaryContainer, 0.7); font.pixelSize: M3.tMicro
                     }
                     Text {
@@ -258,7 +294,7 @@ Item {
                                     width: parent.width
                                     Text { text: modelData.l; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
                                     FillSpacer {}
-                                    Text { text: (modelData.v / 60).toFixed(1) + " h"; color: M3.c.onSurface; font.pixelSize: M3.tMicro; font.weight: Font.DemiBold }
+                                    Text { text: root.hm(modelData.v); color: M3.c.onSurface; font.pixelSize: M3.tMicro; font.weight: Font.DemiBold }
                                 }
                                 Rectangle {
                                     width: parent.width; height: 6; radius: 3; color: M3.c.surfaceContainerHighest
@@ -281,7 +317,7 @@ Item {
                     Column {
                         spacing: 2
                         Text { text: "每月學習時間"; color: M3.c.onSurface; font.pixelSize: M3.tBodyLg; font.weight: Font.DemiBold }
-                        Text { text: "紅色線為 " + (root.threshold / 60).toFixed(0) + " 小時門檻；點長條可看明細"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
+                        Text { text: "紅色線為 " + (root.threshold / 60).toFixed(0) + " 小時門檻；左右滑動看更多月份，點月份跳到下方明細"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
                     }
                     Row {
                         anchors.right: parent.right; anchors.top: parent.top; spacing: 14
@@ -325,12 +361,31 @@ Item {
                         color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel
                     }
 
-                    Row {
-                        width: parent.width; height: parent.height
-                        Repeater {
-                            model: Backend.reports
+                    // 每個月固定最小寬度；月份多到放不下時左右滑動（拖曳或滾輪），刻度與門檻線不動
+                    Flickable {
+                        id: chartFlick
+                        width: parent.width; height: parent.height + 20
+                        readonly property real slot: Math.max(56, width / Math.max(1, Backend.reports.length))
+                        contentWidth: slot * Backend.reports.length
+                        contentHeight: height
+                        flickableDirection: Flickable.HorizontalFlick
+                        boundsBehavior: Flickable.StopAtBounds
+                        clip: true
+                        // 一開始讓本期那個月在畫面內
+                        function showCurrent() {
+                            if (!root.current) return
+                            var i = Backend.reports.findIndex(function (r) { return r.month === root.current.month })
+                            contentX = Math.max(0, Math.min((i + 0.5) * slot - width / 2, contentWidth - width))
+                        }
+                        onContentWidthChanged: Qt.callLater(showCurrent)
+                        onWidthChanged: Qt.callLater(showCurrent)
+                        Component.onCompleted: Qt.callLater(showCurrent)
+                        Row {
+                            height: plot2.height
+                            Repeater {
+                                model: Backend.reports
                             delegate: Item {
-                                width: plot2.width / Math.max(1, Backend.reports.length); height: plot2.height
+                                width: chartFlick.slot; height: plot2.height
                                 // platform 已是總時數(= 學習 practice + 影片 video)。
                                 // 下方藍色畫學習(practice)，上方紫色畫影片(video)，兩者堆疊=總時數。
                                 Rectangle {
@@ -339,7 +394,7 @@ Item {
                                     width: parent.width * 0.52
                                     height: Math.min(root.chartMax, modelData.practice) * plot2.unit
                                     radius: 4
-                                    color: index === Backend.reports.length - 1 ? M3.c.primary : M3.alpha(M3.c.primary, 0.62)
+                                    color: (root.current && modelData.month === root.current.month) ? M3.c.primary : M3.alpha(M3.c.primary, 0.62)
                                 }
                                 Rectangle {
                                     anchors.horizontalCenter: parent.horizontalCenter
@@ -348,31 +403,54 @@ Item {
                                     y: parent.height - (Math.min(root.chartMax, modelData.practice) + modelData.video) * plot2.unit
                                     height: modelData.video * plot2.unit
                                     radius: 4
-                                    color: index === Backend.reports.length - 1 ? M3.c.tertiary : M3.alpha(M3.c.tertiary, 0.62)
+                                    color: (root.current && modelData.month === root.current.month) ? M3.c.tertiary : M3.alpha(M3.c.tertiary, 0.62)
                                 }
                                 Text {
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     y: parent.height + 5
                                     text: modelData.month.substring(5) + "月"
-                                    color: index === Backend.reports.length - 1 ? M3.c.primary : M3.c.onSurfaceVariant
-                                    font.pixelSize: 9; font.weight: index === Backend.reports.length - 1 ? Font.Bold : Font.Normal
+                                    color: (root.current && modelData.month === root.current.month) ? M3.c.primary : M3.c.onSurfaceVariant
+                                    font.pixelSize: 9; font.weight: (root.current && modelData.month === root.current.month) ? Font.Bold : Font.Normal
                                 }
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: root.notify(modelData.month + "：" + (root.total(modelData) / 60).toFixed(1) + " 小時")
+                                    anchors.bottomMargin: -20
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.jumpTo(modelData.month)
                                 }
                             }
                         }
                     }
+                    }
+                    // 滾輪轉成左右捲動；圖表沒有超出時讓事件繼續捲整頁
+                    MouseArea {
+                        anchors.fill: chartFlick
+                        acceptedButtons: Qt.NoButton
+                        onWheel: function (wheel) {
+                            var max = chartFlick.contentWidth - chartFlick.width
+                            if (max <= 0) { wheel.accepted = false; return }
+                            var d = wheel.angleDelta.x !== 0 ? wheel.angleDelta.x : wheel.angleDelta.y
+                            chartFlick.contentX = Math.max(0, Math.min(max, chartFlick.contentX - d))
+                        }
+                    }
+                    // 位置指示條
+                    Rectangle {
+                        visible: chartFlick.contentWidth > chartFlick.width + 1
+                        y: plot2.height + 22; height: 4; radius: 2
+                        width: Math.max(40, plot2.width * chartFlick.width / Math.max(1, chartFlick.contentWidth))
+                        x: (plot2.width - width) * chartFlick.contentX / Math.max(1, chartFlick.contentWidth - chartFlick.width)
+                        color: M3.alpha(M3.c.onSurfaceVariant, 0.35)
+                    }
                 }
             }
 
-            // 表格 + 匯出預覽
-            Row {
+            // 表格 + 匯出預覽（上下排列、各佔滿寬：時間原文含秒，左右並排放不下）
+            Column {
                 width: parent.width; spacing: 16
 
                 Rectangle {
-                    width: (parent.width - 16) * 0.56; height: 552
+                    id: tableCard
+                    width: parent.width; height: 552
                     radius: M3.rXl
                     color: M3.c.surfaceContainer
                     border.width: 1; border.color: M3.alpha(M3.c.outlineVariant, 0.35)
@@ -409,18 +487,23 @@ Item {
                                     color: rowHover.containsMouse ? M3.c.surfaceContainerHighest
                                          : isCurrent ? M3.alpha(M3.c.primary, 0.08) : "transparent"
                                     Behavior on color { ColorAnimation { duration: 120 } }
+                                    Rectangle {
+                                        anchors.fill: parent; radius: parent.radius
+                                        visible: root.flashOn && root.flashMonth === modelData.month
+                                        color: root.flashColor; opacity: 0.7
+                                    }
                                     Text {
                                         x: 8; anchors.verticalCenter: parent.verticalCenter
                                         text: modelData.month
                                         color: isCurrent ? M3.c.primary : M3.c.onSurface
                                         font.pixelSize: M3.tLabel; font.weight: isCurrent ? Font.Bold : Font.Medium
                                     }
-                                    Text { x: parent.width * 0.22; anchors.verticalCenter: parent.verticalCenter; text: (modelData.platform / 60).toFixed(1) + " h"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel }
-                                    Text { x: parent.width * 0.39; anchors.verticalCenter: parent.verticalCenter; text: (modelData.video / 60).toFixed(1) + " h"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel }
-                                    Text { x: parent.width * 0.55; visible: Backend.settings.showPractice !== false; anchors.verticalCenter: parent.verticalCenter; text: (modelData.practice / 60).toFixed(1) + " h"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel }
+                                    Text { x: parent.width * 0.22; anchors.verticalCenter: parent.verticalCenter; text: modelData.platformText || root.hm(modelData.platform); color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel }
+                                    Text { x: parent.width * 0.39; anchors.verticalCenter: parent.verticalCenter; text: modelData.videoText || root.hm(modelData.video); color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel }
+                                    Text { x: parent.width * 0.55; visible: Backend.settings.showPractice !== false; anchors.verticalCenter: parent.verticalCenter; text: modelData.practiceText || root.hm(modelData.practice); color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel }
                                     Text {
                                         x: parent.width * 0.70; anchors.verticalCenter: parent.verticalCenter
-                                        text: (root.total(modelData) / 60).toFixed(1) + " h"
+                                        text: modelData.platformText || root.hm(root.total(modelData))
                                         color: M3.c.onSurface; font.pixelSize: M3.tLabel; font.weight: Font.DemiBold
                                     }
                                     Chip {
@@ -458,7 +541,7 @@ Item {
 
                 // CLI 報表預覽
                 Rectangle {
-                    width: (parent.width - 16) * 0.44; height: 552
+                    width: parent.width; height: 552
                     radius: M3.rXl
                     color: M3.c.surfaceContainer
                     border.width: 1; border.color: M3.alpha(M3.c.outlineVariant, 0.35)
@@ -472,7 +555,7 @@ Item {
                     Btn {
                         anchors.right: parent.right; anchors.rightMargin: 16; y: 10
                         text: "配色設定"; kind: "text"; small: true
-                        onClicked: root.navigate(5)
+                        onClicked: root.navigate(6)
                     }
 
                     Rectangle {
@@ -497,10 +580,10 @@ Item {
                             Item {
                                 y: 38; width: parent.width; height: 13
                                 Text { x: 0; text: "月份"; color: root.fgOf("header"); font.family: M3.mono; font.pixelSize: 9; font.weight: Font.Bold }
-                                Text { x: 78; text: "停留"; color: root.fgOf("header"); font.family: M3.mono; font.pixelSize: 9; font.weight: Font.Bold }
-                                Text { x: 138; text: "影片"; color: root.fgOf("header"); font.family: M3.mono; font.pixelSize: 9; font.weight: Font.Bold }
-                                Text { x: 198; text: "學習"; color: root.fgOf("header"); font.family: M3.mono; font.pixelSize: 9; font.weight: Font.Bold }
-                                Text { x: 258; text: "總時數"; color: root.fgOf("header"); font.family: M3.mono; font.pixelSize: 9; font.weight: Font.Bold }
+                                Text { x: parent.width * 0.12; text: "停留"; color: root.fgOf("header"); font.family: M3.mono; font.pixelSize: 9; font.weight: Font.Bold }
+                                Text { x: parent.width * 0.30; text: "影片"; color: root.fgOf("header"); font.family: M3.mono; font.pixelSize: 9; font.weight: Font.Bold }
+                                Text { x: parent.width * 0.48; text: "學習"; color: root.fgOf("header"); font.family: M3.mono; font.pixelSize: 9; font.weight: Font.Bold }
+                                Text { x: parent.width * 0.66; text: "總時數"; color: root.fgOf("header"); font.family: M3.mono; font.pixelSize: 9; font.weight: Font.Bold }
                                 Text { x: parent.width - 40; text: "狀態"; color: root.fgOf("header"); font.family: M3.mono; font.pixelSize: 9; font.weight: Font.Bold }
                             }
                             Rectangle { y: 54; width: parent.width; height: 1; color: root.fgOf("sep"); opacity: 0.5 }
@@ -533,12 +616,12 @@ Item {
                                             color: tinted ? st.bg : "transparent"
 
                                             Text { x: 4; text: r.month; color: parent.tinted ? parent.st.fg : M3.c.onSurfaceVariant; font.family: M3.mono; font.pixelSize: 10 }
-                                            Text { x: 78; text: (r.platform / 60).toFixed(1) + "h"; color: parent.tinted ? parent.st.fg : M3.c.onSurface; font.family: M3.mono; font.pixelSize: 10 }
-                                            Text { x: 138; text: (r.video / 60).toFixed(1) + "h"; color: parent.tinted ? parent.st.fg : M3.c.onSurface; font.family: M3.mono; font.pixelSize: 10 }
-                                            Text { x: 198; text: (r.practice / 60).toFixed(1) + "h"; color: parent.tinted ? parent.st.fg : M3.c.onSurface; font.family: M3.mono; font.pixelSize: 10 }
+                                            Text { x: parent.width * 0.12; text: r.platformText || root.hmShort(r.platform); color: parent.tinted ? parent.st.fg : M3.c.onSurface; font.family: M3.mono; font.pixelSize: 10 }
+                                            Text { x: parent.width * 0.30; text: r.videoText || root.hmShort(r.video); color: parent.tinted ? parent.st.fg : M3.c.onSurface; font.family: M3.mono; font.pixelSize: 10 }
+                                            Text { x: parent.width * 0.48; text: r.practiceText || root.hmShort(r.practice); color: parent.tinted ? parent.st.fg : M3.c.onSurface; font.family: M3.mono; font.pixelSize: 10 }
                                             Text {
-                                                x: 258
-                                                text: (root.total(r) / 60).toFixed(1) + "h"
+                                                x: parent.width * 0.66
+                                                text: r.platformText || root.hmShort(r.platform)
                                                 color: parent.tinted ? parent.st.fg : (root.total(r) >= root.threshold ? M3.c.success : M3.c.onSurface)
                                                 font.family: M3.mono; font.pixelSize: 10; font.weight: Font.Bold
                                             }
@@ -572,7 +655,7 @@ Item {
                                 y: parent.height - 38
                                 width: parent.width
                                 elide: Text.ElideRight
-                                text: "合計 " + (root.totalMinutes / 60).toFixed(1) + "h · 達標 " + root.metCount + "/" + Backend.reports.length + " · 門檻 " + (root.threshold / 60).toFixed(0) + "h"
+                                text: "合計 " + root.hm(root.totalMinutes) + " · 達標 " + root.metCount + "/" + Backend.reports.length + " · 門檻 " + (root.threshold / 60).toFixed(0) + "h"
                                 color: root.fgOf("header")
                                 font.family: M3.mono; font.pixelSize: 9; font.weight: Font.Bold
                             }

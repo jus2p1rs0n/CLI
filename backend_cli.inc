@@ -179,8 +179,9 @@ void Backend::startLogin(const QVariant &a0, const QVariant &a1, const QVariant 
     emit loginChanged();
     QString sid = runCli(args, "login", mode, QStringLiteral("登入 ") + email, email, rules, [this, email, password](int code, const QString &out) {
         m_loginBusy = false;
-        bool ok = cliAccountIndex(email) >= 0 && (out.contains(QStringLiteral("登入成功")) || out.contains(QStringLiteral("已儲存")) || code == 0)
-                  && !out.contains(QStringLiteral("登入失敗")) && !out.contains(QStringLiteral("[ FAILED"));
+        // 只認 cool.py 存檔成功時才印的那一行；帳號本來就在清單、結束碼 0 都不代表登入成功
+        bool ok = cliAccountIndex(email) >= 0 && out.contains(QStringLiteral("已儲存帳號："));
+        Q_UNUSED(code);
         if (ok) saveCredentialFor(email, password);
         QString last;
         for (const QString &l : out.split('\n')) if (!l.trimmed().isEmpty()) last = l.trimmed();
@@ -241,6 +242,12 @@ void Backend::runReportCli(const QString &email, const QString &label, bool stor
         for (const QString &l : out.split('\n')) if (l.contains(QStringLiteral("目標網址："))) url = l.section(QStringLiteral("目標網址："), 1).trimmed();
         QList<Native::ReportRow> rows = state == "valid" ? Native::parseTimeReport(html) : QList<Native::ReportRow>();
         bool expired = out.contains(QStringLiteral("已過期")) || out.contains(QStringLiteral("cookie 無效")) || out.contains(QStringLiteral("請重新 cool -l"));
+        if (rows.isEmpty() && !expired && html.contains(QStringLiteral("sort-table"))) {
+            Native::ReportRow zero;
+            zero.month = QDate::currentDate().toString(QStringLiteral("yyyy-MM"));
+            zero.platformText = zero.videoText = zero.practiceText = QStringLiteral("00小時 00分 00秒");
+            rows.append(zero);
+        }
         QString err;
         if (rows.isEmpty()) {
             err = expired ? QStringLiteral("Cookie 已失效，請重新登入。") : QStringLiteral("無法取得學習時間資料（請看網路紀錄中的 cool.py 輸出）。");
@@ -250,7 +257,9 @@ void Backend::runReportCli(const QString &email, const QString &label, bool stor
             QJsonObject rec = accounts.value(email).toObject();
             QJsonArray arr; QList<Native::ReportRow> sorted = rows;
             std::sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b) { return a.month < b.month; });
-            for (const auto &r : sorted) arr.append(QJsonObject{ { "month", r.month }, { "platform", r.platform }, { "video", r.video }, { "practice", r.practice } });
+            for (const auto &r : sorted) arr.append(QJsonObject{ { "month", r.month }, { "platform", r.platform }, { "video", r.video }, { "practice", r.practice },
+                { "platformSec", r.platformSec }, { "videoSec", r.videoSec }, { "practiceSec", r.practiceSec },
+                { "platformText", r.platformText }, { "videoText", r.videoText }, { "practiceText", r.practiceText } });
             rec["reports"] = arr; rec["url"] = url; rec["fetchedAt"] = isoNow(); rec["fetchedTs"] = double(QDateTime::currentSecsSinceEpoch()); rec["error"] = QString();
             accounts[email] = rec; cache["accounts"] = accounts; writeJson("reports.json", QJsonDocument(cache));
         } else if (store) {

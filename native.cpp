@@ -237,10 +237,16 @@ static QString cellText(QString h) {
     return h.trimmed();
 }
 
-int durationMinutes(const QString &t) {
-    static const QRegularExpression h(QStringLiteral("(\\d+)\\s*小時")), m(QStringLiteral("(\\d+)\\s*分鐘"));
-    auto a = h.match(t), b = m.match(t);
-    return (a.hasMatch() ? a.captured(1).toInt() : 0) * 60 + (b.hasMatch() ? b.captured(1).toInt() : 0);
+// 網站可能寫「12 小時 34 分 56 秒」「分鐘」「時」，或 12:34:56：都要認，不能把任何一段丟掉
+int durationSeconds(const QString &t) {
+    static const QRegularExpression h(QStringLiteral("(\\d+)\\s*(?:小時|時)")), m(QStringLiteral("(\\d+)\\s*分(?:鐘)?")),
+        s(QStringLiteral("(\\d+)\\s*秒")), clock(QStringLiteral("(\\d+):(\\d{2})(?::(\\d{2}))?"));
+    auto a = h.match(t), b = m.match(t), c = s.match(t);
+    if (a.hasMatch() || b.hasMatch() || c.hasMatch())
+        return (a.hasMatch() ? a.captured(1).toInt() : 0) * 3600 + (b.hasMatch() ? b.captured(1).toInt() : 0) * 60
+               + (c.hasMatch() ? c.captured(1).toInt() : 0);
+    auto k = clock.match(t);
+    return k.hasMatch() ? k.captured(1).toInt() * 3600 + k.captured(2).toInt() * 60 + k.captured(3).toInt() : 0;
 }
 
 QList<ReportRow> parseTimeReport(const QString &html) {
@@ -259,9 +265,15 @@ QList<ReportRow> parseTimeReport(const QString &html) {
         if (cells.size() < 4) continue;
         ReportRow row;
         row.month = cells[0].replace('/', '-');
-        row.platform = durationMinutes(cells[1]);
-        row.video = durationMinutes(cells[2]);
-        row.practice = durationMinutes(cells[3]);
+        row.platformText = cells[1];
+        row.platformSec = durationSeconds(cells[1]);
+        row.platform = row.platformSec / 60;
+        row.videoText = cells[2];
+        row.videoSec = durationSeconds(cells[2]);
+        row.video = row.videoSec / 60;
+        row.practiceText = cells[3];
+        row.practiceSec = durationSeconds(cells[3]);
+        row.practice = row.practiceSec / 60;
         rows.append(row);
     }
     return rows;

@@ -54,6 +54,19 @@ def _extract_time_rows(html: str) -> list[list[str]]:
     return [row for row in parser.rows if len(row) >= 4]
 
 
+ZERO_TIME = "00小時 00分 00秒"
+
+
+def _with_current_month(rows: list[list[str]], month: str | None = None) -> list[list[str]]:
+    """網站不會列出還沒有任何時數的月份：本月缺席時補一列全 0。"""
+    month = month or datetime.now().strftime("%Y/%m")
+    if any(row[0] == month for row in rows):
+        return rows
+    zero = [month, ZERO_TIME, ZERO_TIME, ZERO_TIME]
+    # 維持網站原本的排列方向（新到舊就放最前面）
+    return [zero, *rows] if len(rows) > 1 and rows[0][0] > rows[-1][0] else [*rows, zero]
+
+
 def _render_time_rows(rows: list[list[str]], url: str, account: str) -> str | None:
     if not rows:
         return None
@@ -330,7 +343,10 @@ def cmd_time(mgr: AccountManager, args: list[str]):
         return
     status_line("取得學習時數 HTML", "OK")
     rendered_text = (
-        html if want_raw else _render_time_rows(_extract_time_rows(html), final_url, acc_label)
+        html if want_raw else _render_time_rows(
+            # 只在確實拿到時數表時補本月，沒有表格仍視為取得失敗
+            _with_current_month(_extract_time_rows(html)) if "sort-table" in html else [],
+            final_url, acc_label)
     )
     if rendered_text is None:
         status_line("解析學習時數", "FAILED")

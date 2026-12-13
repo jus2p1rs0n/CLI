@@ -40,6 +40,56 @@ def _has_valid_moodle_session(cookies: list[dict]) -> bool:
     return False
 
 
+def _on_site(url: str) -> bool:
+    """只看主機名稱。Google 登入頁的網址參數裡也帶著 coolenglish.edu.tw，用字串包含會誤判。"""
+    from urllib.parse import urlsplit
+    host = (urlsplit(url).hostname or "").lower()
+    return host == "coolenglish.edu.tw" or host.endswith(".coolenglish.edu.tw")
+
+
+def _is_logged_in(page) -> bool:
+    """登入成功的唯一依據：人在 coolenglish 且頁面有登出連結。
+    訪客也拿得到 MoodleSession cookie，所以 cookie 不能當依據。"""
+    try:
+        return _on_site(page.url) and page.locator("a[href*='logout.php']").count() > 0
+    except Exception:
+        return False
+
+
+_CONFIRM_BUTTON = re.compile(r"^\s*(繼續|完成|Continue|Done)\s*$", re.I)
+
+
+def _press_confirm(page, pressed: set) -> None:
+    """通行密鑰等驗證完成後，幫使用者按下 Google 頁面的「繼續／完成」。同一頁只按一次。"""
+    from urllib.parse import urlsplit
+    try:
+        u = urlsplit(page.url)
+        if not (u.hostname or "").startswith("accounts.google.") or (u.hostname, u.path) in pressed:
+            return
+        button = page.get_by_role("button", name=_CONFIRM_BUTTON)
+        if button.count() > 0 and button.first.is_visible() and button.first.is_enabled():
+            button.first.click(timeout=2000)
+            pressed.add((u.hostname, u.path))
+    except Exception:
+        pass
+
+
+def _wait_for_login(page, seconds: int = 300) -> bool:
+    """等使用者在可見的瀏覽器完成驗證；完成立即返回，視窗被關掉就放棄。"""
+    pressed: set = set()
+    for _ in range(seconds * 2):
+        if _is_logged_in(page):
+            return True
+        try:
+            if page.is_closed():
+                return False
+            _press_confirm(page, pressed)
+            page.wait_for_timeout(500)
+        except Exception:
+            return False
+    return False
+
+
 _AVATAR_JS = """() => {
     const out = [];
     for (const i of document.querySelectorAll('img')) {
@@ -232,7 +282,7 @@ def cmd_login(mgr: AccountManager, args: list[str] | None = None):
         except Exception as e:
             note("WARN", f"Playwright 瀏覽器啟動失敗（{e}），改用 headless=True")
             browser = launch_browser(p, headless=True)
-        context = browser.new_context()
+        context = browser.new_context(**({"no_viewport": True} if show_browser else {}))
         attach_context_logging(context)
         page = context.new_page()
         status_line("啟動瀏覽器", "OK")
@@ -247,7 +297,7 @@ def cmd_login(mgr: AccountManager, args: list[str] | None = None):
                 current_url = page.url
                 browser.close()
                 browser = launch_browser(p, headless=False)
-                context = browser.new_context(storage_state=state)
+                context = browser.new_context(storage_state=state, no_viewport=True)
                 attach_context_logging(context)
                 page = context.new_page()
                 page.goto(current_url, wait_until="domcontentloaded", timeout=20000)
@@ -349,15 +399,7 @@ def cmd_login(mgr: AccountManager, args: list[str] | None = None):
             if show_browser_for_interaction("偵測到額外登入驗證"):
                 note("NOTICE", "請在瀏覽器完成驗證（2FA／安全金鑰／通行密鑰）；程式會自動偵測登入完成，最多等待 5 分鐘")
                 _skip_password = True
-                for _ in range(600):
-                    try:
-                        if "coolenglish.edu.tw" in page.url and _has_valid_moodle_session(
-                            [c for c in context.cookies() if "coolenglish.edu.tw" in c["domain"]]
-                        ):
-                            break
-                    except Exception:
-                        pass
-                    page.wait_for_timeout(500)
+                _wait_for_login(page)
             else:
                 note("ERR", f"沒有出現密碼欄位（可能需 2FA 或帳號不存在）：{e}")
                 try:
@@ -485,10 +527,10 @@ def cmd_login(mgr: AccountManager, args: list[str] | None = None):
                         pass
             except Exception:
                 has_logout = False
-            if "coolenglish.edu.tw" in cur_url and has_logout:
+            if _on_site(cur_url) and has_logout:
                 _reached = True
                 break
-            if "coolenglish.edu.tw" in cur_url:
+            if _on_site(cur_url):
                 try:
                     cont = page.locator('a:has-text("繼續"), button:has-text("繼續"), a:has-text("Continue"), button:has-text("Continue"), a:has-text("綁定"), button:has-text("綁定"), a:has-text("確認")')
                     if cont.count() > 0 and cont.first.is_visible():
@@ -513,44 +555,12 @@ def cmd_login(mgr: AccountManager, args: list[str] | None = None):
                 except Exception:
                     pass
             page.wait_for_timeout(300)
-        if not _reached:
-            show_browser_for_interaction("偵測到額外頁面（雙重綁定／帳號選擇／2FA）")
-            note("NOTICE", "請在瀏覽器視窗手動完成選擇、綁定或驗證")
-            note("INFO", f"當前連結：{page.url}")
-            try:
-                if sys.stdin.isatty():
-                    input("完成後按 Enter 繼續... ")
-                else:
-                    note("INFO", "非互動終端，跳過等待 3 秒")
-                    time.sleep(3)
-            except (EOFError, KeyboardInterrupt):
-                print()
-                pass
-            for _ in range(15):
-                try:
-                    html2 = page.content()[:8000]
-                    if "logout.php" in html2 or "登出" in html2 or "個人檔案" in html2 or page.locator("a[href*='logout.php']").count() > 0:
-                        _reached = True
-                        break
-                except Exception:
-                    pass
-                if "coolenglish.edu.tw" in page.url:
-                    try:
-                        page.wait_for_selector("a[href*='logout.php']", timeout=400)
-                        _reached = True
-                        break
-                    except Exception:
-                        pass
-                page.wait_for_timeout(300)
+        if not _reached and show_browser_for_interaction("偵測到額外頁面（雙重綁定／帳號選擇／2FA）"):
+            note("NOTICE", "請在瀏覽器視窗完成驗證（安全金鑰／通行密鑰／手機確認等）；完成後自動繼續，最多等待 5 分鐘")
+            _reached = _wait_for_login(page)
         try:
-            final_html = page.content()
-            final_has_logout = "logout.php" in final_html or "登出" in final_html[:8000]
-            final_is_profile_gate = _looks_like_profile_verification(
-                final_html, page.url
-            )
+            final_is_profile_gate = _looks_like_profile_verification(page.content(), page.url)
         except Exception:
-            final_html = ""
-            final_has_logout = False
             final_is_profile_gate = False
         if final_is_profile_gate:
             show_browser_for_interaction("偵測到需要填寫的帳號驗證資料")
@@ -576,8 +586,17 @@ def cmd_login(mgr: AccountManager, args: list[str] | None = None):
             if not completed:
                 note("ERR", "驗證資料尚未完成，未儲存 cookie；請完成後重新執行 cool -l")
                 return
-        if not final_has_logout:
-            note("WARN", f"當前頁面仍未偵測到登入特徵（{page.url}），將仍嘗試擷取 cookie，若失敗請重試並手動完成中間頁")
+        if not (_is_logged_in(page) or _wait_for_login(page, 5)):
+            status_line("檢查登入後導向", "FAILED")
+            from urllib.parse import urlsplit
+            where = urlsplit(page.url)
+            note("ERR", f"登入沒有完成（停在 {where.hostname}{where.path}），未儲存任何資料")
+            note("NOTICE", "請用 cool -l > /show 重試，並在瀏覽器視窗完成驗證")
+            try:
+                browser.close()
+            except Exception:
+                pass
+            return
         status_line("檢查登入後導向", "OK")
 
         _detected_uid = None

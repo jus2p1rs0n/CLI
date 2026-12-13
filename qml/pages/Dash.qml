@@ -14,7 +14,7 @@ Flickable {
 
 
     readonly property var acc: Backend.accounts.length > 0 ? Backend.accounts[Backend.selected] : null
-    readonly property var latest: Backend.reports.length > 0 ? Backend.reports[Backend.reports.length - 1] : null
+    readonly property var latest: Backend.reports.slice().sort(function (a, b) { return a.month < b.month ? 1 : -1 })[0] || null
     readonly property bool hasReports: Backend.reports.length > 0
     readonly property int totalOpens: {
         var n = 0
@@ -60,7 +60,7 @@ Flickable {
     readonly property real maxMonth: {
         var m = 1
         for (var i = 0; i < Backend.reports.length; i++) {
-            var t = Backend.reports[i].platform + Backend.reports[i].video
+            var t = Backend.reports[i].platform
             if (t > m) m = t
         }
         return m
@@ -94,7 +94,7 @@ Flickable {
         var day = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 86400000)
         return taglines[day % taglines.length]
     }
-    readonly property int monthTotal: latest ? latest.platform + latest.video : 0
+    readonly property real monthTotal: latest ? latest.platform : 0   // 停留平台時間已含影片
 
     // 主視覺文字：暗色主題改用 onSurface，避免與深色漸層糊在一起
     readonly property color heroFg: Backend.dark ? M3.c.onSurface : M3.c.onPrimaryContainer
@@ -105,12 +105,14 @@ Flickable {
         onTriggered: root.nowText = root.clockText()
     }
 
+    function hm(min) { var t = Math.round((min || 0) * 60), s = t % 60; return Math.floor(t / 3600) + " 小時 " + (Math.floor(t / 60) % 60) + " 分" + (s ? " " + s + " 秒" : "") }
+    function hmShort(min) { var t = Math.round((min || 0) * 60), s = t % 60, m = Math.floor(t / 60) % 60; return Math.floor(t / 3600) + "h" + (m < 10 ? "0" : "") + m + "m" + (s ? (s < 10 ? "0" : "") + s + "s" : "") }
     function clockText() {
         return Backend.settings.hour24 === false
             ? Qt.formatTime(new Date(), "hh:mm AP")
             : Qt.formatTime(new Date(), "hh:mm")
     }
-    function totalOf(r) { return r.platform + r.video }
+    function totalOf(r) { return r.platform }
     function monthLabel(m) { return m.substring(5) + "月" }
     function shownEmail(value) {
         var email = String(value || "")
@@ -214,11 +216,10 @@ Flickable {
                     Text { text: "本月累積"; color: root.heroFgDim; font.pixelSize: M3.tLabel; font.weight: Font.DemiBold }
                     Row {
                         spacing: 4
-                        Text { text: (root.monthTotal / 60).toFixed(1); color: root.heroFg; font.pixelSize: 34; font.weight: Font.DemiBold }
-                        Text { anchors.bottom: parent.bottom; anchors.bottomMargin: 6; text: "小時"; color: root.heroFgDim; font.pixelSize: M3.tLabel }
+                        Text { text: root.hmShort(root.monthTotal); color: root.heroFg; font.pixelSize: 34; font.weight: Font.DemiBold }
                     }
                     Text {
-                        text: "門檻 " + (root.threshold / 60).toFixed(0) + " 小時 · 還差 " + Math.max(0, ((root.threshold - root.monthTotal) / 60)).toFixed(1) + " 小時"
+                        text: "門檻 " + (root.threshold / 60).toFixed(0) + " 小時 · 還差 " + root.hm(Math.max(0, root.threshold - root.monthTotal))
                         color: root.heroFgDim; font.pixelSize: M3.tMicro
                     }
                 }
@@ -260,8 +261,8 @@ Flickable {
             Stat {
                 width: (parent.width - 36) / 4
                 icon: "monitoring"; label: "本月時數"; toneIndex: 2
-                value: (root.monthTotal / 60).toFixed(1) + " h"
-                note: "平台 " + (root.latest ? (root.latest.platform / 60).toFixed(1) : 0) + "h · 影片 " + (root.latest ? (root.latest.video / 60).toFixed(1) : 0) + "h"
+                value: root.hmShort(root.monthTotal)
+                note: "平台 " + root.hmShort(root.latest ? root.latest.platform : 0) + " · 影片 " + root.hmShort(root.latest ? root.latest.video : 0)
                 trend: root.monthTotal >= root.threshold ? "已達標" : "未達標"
                 good: root.monthTotal >= root.threshold
                 interactive: true
@@ -289,9 +290,9 @@ Flickable {
                     Text { text: Backend.reports.length + " 個月學習時間"; color: M3.c.onSurface; font.pixelSize: M3.tBodyLg; font.weight: Font.DemiBold }
                     Text {
                         text: root.hasReports
-                              ? "平台 " + (Backend.reports.reduce(function (s, r) { return s + r.platform }, 0) / 60).toFixed(1) + "h · 影片 " +
-                                (Backend.reports.reduce(function (s, r) { return s + r.video }, 0) / 60).toFixed(1) + "h · 合計 " +
-                                (Backend.reports.reduce(function (s, r) { return s + r.platform + r.video }, 0) / 60).toFixed(1) + "h"
+                              ? "平台 " + root.hmShort(Backend.reports.reduce(function (s, r) { return s + r.platform }, 0)) + " · 影片 " +
+                                root.hmShort(Backend.reports.reduce(function (s, r) { return s + r.video }, 0)) + " · 合計 " +
+                                root.hmShort(Backend.reports.reduce(function (s, r) { return s + r.platform }, 0))
                               : "尚無資料，請到「報表」頁按更新報表"
                         color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel
                     }
@@ -371,7 +372,7 @@ Flickable {
                                 width: parent.width * 0.26
                                 height: Math.min(root.chartMax, modelData.platform) * plot.unit
                                 radius: 4
-                                color: index === Backend.reports.length - 1 ? M3.c.primary : M3.alpha(M3.c.primary, 0.75)
+                                color: (root.latest && modelData.month === root.latest.month) ? M3.c.primary : M3.alpha(M3.c.primary, 0.75)
                                 Behavior on height { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.emphasized } }
                             }
                             Rectangle {
@@ -381,7 +382,7 @@ Flickable {
                                 width: parent.width * 0.26
                                 height: Math.min(root.chartMax, modelData.video) * plot.unit
                                 radius: 4
-                                color: index === Backend.reports.length - 1 ? M3.c.tertiary : M3.alpha(M3.c.tertiary, 0.75)
+                                color: (root.latest && modelData.month === root.latest.month) ? M3.c.tertiary : M3.alpha(M3.c.tertiary, 0.75)
                                 Behavior on height { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.emphasized } }
                             }
                             Text {
@@ -389,9 +390,9 @@ Flickable {
                                 y: parent.height - 14
                                 text: root.monthLabel(modelData.month)
                                 color: root.totalOf(modelData) < root.threshold ? M3.c.error
-                                     : index === Backend.reports.length - 1 ? M3.c.primary : M3.c.onSurfaceVariant
+                                     : (root.latest && modelData.month === root.latest.month) ? M3.c.primary : M3.c.onSurfaceVariant
                                 font.pixelSize: 9
-                                font.weight: index === Backend.reports.length - 1 ? Font.Bold : Font.Normal
+                                font.weight: (root.latest && modelData.month === root.latest.month) ? Font.Bold : Font.Normal
                             }
                             MouseArea {
                                 anchors.fill: parent
@@ -413,8 +414,8 @@ Flickable {
                                     x: 10; y: 6
                                     spacing: 1
                                     Text { text: modelData.month; color: M3.c.inverseOnSurface; font.pixelSize: 9; font.weight: Font.Bold }
-                                    Text { text: "平台 " + (modelData.platform / 60).toFixed(1) + "h"; color: M3.c.inverseOnSurface; font.pixelSize: 9 }
-                                    Text { text: "影片 " + (modelData.video / 60).toFixed(1) + "h"; color: M3.c.inverseOnSurface; font.pixelSize: 9 }
+                                    Text { text: "平台 " + root.hmShort(modelData.platform); color: M3.c.inverseOnSurface; font.pixelSize: 9 }
+                                    Text { text: "影片 " + root.hmShort(modelData.video); color: M3.c.inverseOnSurface; font.pixelSize: 9 }
                                 }
                             }
                         }

@@ -58,6 +58,84 @@ Item {
     }
     readonly property var selectedAccount: Backend.accounts.length > 0 ? Backend.accounts[Backend.selected] : null
 
+    // ───── 連結類型（cool -k 的結果）─────
+    readonly property string noRecCat: Backend.settings.kindNoRecordCat || "無紀錄"
+    readonly property var kindInfo: ({
+        "video":    { label: "影片",     icon: "movie",        tone: 0 },
+        "learning": { label: "學習",     icon: "auto_stories",       tone: 1 },
+        "both":     { label: "影片+學習", icon: "dashboard",    tone: 2 },
+        "none":     { label: "不記錄",   icon: "block", tone: -1 },
+        "need_enrol": { label: "需選課", icon: "lock",         tone: 9 },
+        "need_login": { label: "需登入", icon: "lock",         tone: 9 },
+        "unknown":  { label: "不確定",   icon: "help",         tone: 9 },
+        "error":    { label: "錯誤",     icon: "error",        tone: 9 },
+        "skipped":  { label: "略過",     icon: "block",        tone: 9 }
+    })
+    // 年級：有些課程只開放給特定年級（例如技高區），所以檢查前先確認年級
+    readonly property var audiences: ["國小", "國中", "普高", "技高"]
+    readonly property string audience: audiences.indexOf(Backend.settings.kindAudience) >= 0 ? Backend.settings.kindAudience : "技高"
+    function runKind(scope) {
+        if (!root.selectedAccount) { root.notify("請先到帳號頁選擇帳號"); return }
+        Backend.checkLinkKinds(root.selectedAccount.email, Backend.settings.kindDeep || 0, root.audience, scope)
+    }
+    function kindOf(url) { var k = Backend.linkKinds[url]; return k ? k.kind : "" }
+    property var dismissed: {
+        try { return JSON.parse(Backend.settings.kindDismissed || "{}") } catch (e) { return {} }
+    }
+    function dismiss(key) {
+        var m = {}
+        for (var k in dismissed) m[k] = dismissed[k]
+        m[key] = true
+        Backend.updateSetting("kindDismissed", JSON.stringify(m))
+    }
+    // 建議：① 不記錄的連結還放在別的分類（使用者可能以為會記錄）② 同一分類影片與學習混在一起
+    readonly property var suggestions: {
+        var out = []
+        var none = [], byCat = {}
+        for (var i = 0; i < Backend.courses.length; i++) {
+            var c = Backend.courses[i], k = kindOf(c.url)
+            if (k === "none" && c.category !== noRecCat) none.push(c.url)
+            if (c.category === noRecCat) continue
+            if (k === "video" || k === "learning" || k === "both") {
+                if (!byCat[c.category]) byCat[c.category] = { video: [], learning: [], both: 0 }
+                if (k === "both") byCat[c.category].both++
+                else byCat[c.category][k].push(c.url)
+            }
+        }
+        if (none.length > 0 && !dismissed["none:" + none.join("|")])
+            out.push({ key: "none:" + none.join("|"), kind: "none", urls: none, target: noRecCat,
+                       text: none.length + " 個連結不會記錄學習行為，但目前放在會記錄的分類裡" })
+        for (var cat in byCat) {
+            var g = byCat[cat]
+            if (g.video.length === 0 || g.learning.length === 0) continue
+            var isVideoCat = cat.indexOf("影片") >= 0
+            var move = isVideoCat ? g.learning : g.video
+            var target = isVideoCat ? "學習" : "影片"
+            var key = "mix:" + cat + ":" + move.join("|")
+            if (dismissed[key]) continue
+            out.push({ key: key, kind: "mixed", urls: move, target: target,
+                       text: "「" + cat + "」同時有 " + g.video.length + " 個影片與 " + g.learning.length + " 個學習連結，要把 " + move.length + " 個" + (isVideoCat ? "學習" : "影片") + "移到「" + target + "」嗎？" })
+        }
+        return out
+    }
+    readonly property int checkedCount: Object.keys(Backend.linkKinds).length
+    function kindCount(k) {
+        var n = 0
+        for (var i = 0; i < Backend.courses.length; i++) if (kindOf(Backend.courses[i].url) === k) n++
+        return n
+    }
+    // 自動模式：檢查完成後，把不記錄的連結直接放進「無紀錄」（影片／學習混合仍然會先問）
+    function autoMoveNone() {
+        for (var i = 0; i < suggestions.length; i++)
+            if (suggestions[i].kind === "none") Backend.moveCourses(suggestions[i].urls, suggestions[i].target)
+    }
+    Connections {
+        target: Backend
+        function onLinkKindsChanged() {
+            if (!Backend.kindBusy && Backend.settings.kindAuto === true) root.autoMoveNone()
+        }
+    }
+
     function urlsOf(cat) {
         var out = []
         for (var i = 0; i < Backend.courses.length; i++)
@@ -65,7 +143,7 @@ Item {
         return out
     }
     function iconFor(c) {
-        return c === "聽力" ? "headphones" : c === "閱讀" ? "auto_stories" : c === "影片" ? "movie" : c === "作業" ? "assignment" : "link"
+        return c === "聽力" ? "headphones" : c === "閱讀" ? "auto_stories" : c === "影片" ? "movie" : c === "作業" ? "assignment" : c === root.noRecCat ? "block" : c === "學習" ? "auto_stories" : "link"
     }
 
     Flickable {
@@ -154,6 +232,108 @@ Item {
                     value: root.selectedAccount ? root.selectedAccount.name : "未選擇"
                     note: root.selectedAccount ? (root.selectedAccount.cookie === "valid" ? "Cookie 有效" : "需要重新登入") : "請先到帳號頁選擇"
                     toneIndex: 0
+                }
+            }
+
+            // 連結類型：影片／學習／不記錄
+            Rectangle {
+                id: kindCard
+                width: parent.width
+                height: 74 + (root.checkedCount === 0 ? 0 : 0) + root.suggestions.length * 60
+                radius: M3.rLg
+                color: M3.c.surfaceContainer
+                border.width: 1; border.color: M3.alpha(M3.c.outlineVariant, 0.35)
+                Behavior on height { NumberAnimation { duration: M3.dMed; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.standard } }
+                clip: true
+
+                Row {
+                    x: 20; y: 14; spacing: 12
+                    Rectangle {
+                        width: 46; height: 46; radius: 15; color: M3.c.tertiaryContainer
+                        Icon { anchors.centerIn: parent; name: "category"; size: 22; fill: 1; color: M3.c.onTertiaryContainer }
+                    }
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter; spacing: 3
+                        Text { text: "連結類型"; color: M3.c.onSurface; font.pixelSize: M3.tBodyLg; font.weight: Font.DemiBold }
+                        Text {
+                            text: root.checkedCount === 0 ? "尚未檢查：用 cool -k 判斷每個連結是影片、學習，還是根本不記錄"
+                                  : "影片 " + root.kindCount("video") + " · 學習 " + root.kindCount("learning") + " · 影片+學習 " + root.kindCount("both")
+                                    + " · 不記錄 " + root.kindCount("none") + " · 其他 " + (root.checkedCount - root.kindCount("video") - root.kindCount("learning") - root.kindCount("both") - root.kindCount("none"))
+                            color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro
+                        }
+                    }
+                }
+                Row {
+                    anchors.right: parent.right; anchors.rightMargin: 18
+                    y: 16; spacing: 10; height: 42
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 4
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: "年級"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel; rightPadding: 4 }
+                        Repeater {
+                            model: root.audiences
+                            delegate: Rectangle {
+                                height: 30; width: albl.implicitWidth + 20; radius: 15
+                                color: root.audience === modelData ? M3.c.primary : M3.c.surfaceContainerHighest
+                                Text { id: albl; anchors.centerIn: parent; text: modelData; font.pixelSize: M3.tLabel; font.weight: Font.DemiBold
+                                       color: root.audience === modelData ? M3.c.onPrimary : M3.c.onSurfaceVariant }
+                                StateLayer { anchors.fill: parent; radius: 15; onClicked: Backend.updateSetting("kindAudience", modelData) }
+                            }
+                        }
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "自動移到「" + root.noRecCat + "」"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel
+                    }
+                    Toggle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: Backend.settings.kindAuto === true
+                        onToggled: function (v) { Backend.updateSetting("kindAuto", v) }
+                    }
+                    Btn {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Backend.kindBusy ? "檢查中…" : "檢查連結類型"; icon: "sync"; kind: "tonal"; small: true
+                        onClicked: root.runKind("saved")
+                    }
+                    Btn {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "掃描" + root.audience + "全部課程"; icon: "search"; kind: "outlined"; small: true
+                        onClicked: root.runKind("all")
+                    }
+                }
+
+                Column {
+                    x: 14; y: 72; width: parent.width - 28; spacing: 4
+                    Repeater {
+                        model: root.suggestions
+                        delegate: Rectangle {
+                            width: parent.width; height: 56; radius: 14
+                            color: modelData.kind === "none" ? M3.alpha(M3.c.error, 0.10) : M3.alpha(M3.c.tertiary, 0.12)
+                            Icon {
+                                x: 14; anchors.verticalCenter: parent.verticalCenter
+                                name: modelData.kind === "none" ? "block" : "category"; size: 20
+                                color: modelData.kind === "none" ? M3.c.error : M3.c.tertiary
+                            }
+                            Text {
+                                x: 48; anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - 48 - 250
+                                text: modelData.text
+                                color: M3.c.onSurface; font.pixelSize: M3.tBody; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+                            }
+                            Row {
+                                anchors.right: parent.right; anchors.rightMargin: 12
+                                anchors.verticalCenter: parent.verticalCenter; spacing: 6
+                                Btn {
+                                    text: "移到「" + modelData.target + "」"; small: true
+                                    onClicked: Backend.moveCourses(modelData.urls, modelData.target)
+                                }
+                                Btn {
+                                    text: "略過"; kind: "text"; small: true
+                                    onClicked: root.dismiss(modelData.key)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -312,9 +492,20 @@ Item {
                                     x: 12; anchors.verticalCenter: parent.verticalCenter
                                     name: "link"; size: 16; color: M3.c.onSurfaceVariant
                                 }
+                                Chip {
+                                    visible: root.kindOf(modelData.c.url) !== ""
+                                    x: parent.width - 574
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    height: 22
+                                    readonly property var ki: root.kindInfo[root.kindOf(modelData.c.url)] || ({ label: "", icon: "", tone: 9 })
+                                    text: ki.label
+                                    icon: ki.icon
+                                    tone: ki.tone === -1 ? M3.c.errorContainer : ki.tone === 9 ? M3.c.surfaceContainerHighest : M3.tone(ki.tone)
+                                    onTone: ki.tone === -1 ? M3.c.onErrorContainer : ki.tone === 9 ? M3.c.onSurfaceVariant : M3.onTone(ki.tone)
+                                }
                                 Column {
                                     x: 36; anchors.verticalCenter: parent.verticalCenter
-                                    width: parent.width - 500
+                                    width: parent.width - 620
                                     spacing: 1
                                     Text {
                                         text: modelData.c.alias

@@ -35,9 +35,14 @@ bool isGoogleOAuthProviderHref(const QString &href);
 bool isAuthenticatedDashboard(const QString &url, int status, const QString &html);
 QString classifyTimeReport(const QString &url, int status, const QString &html);   // valid/expired/unknown
 
-struct ReportRow { QString month; int platform = 0, video = 0, practice = 0; };
+struct ReportRow {
+    QString month;
+    int platform = 0, video = 0, practice = 0;            // 分鐘（舊欄位，門檻與舊快取相容）
+    int platformSec = 0, videoSec = 0, practiceSec = 0;   // 精確到秒
+    QString platformText, videoText, practiceText;        // 網站原文（與 cool.py 印出的一模一樣）
+};
 QList<ReportRow> parseTimeReport(const QString &html);
-int durationMinutes(const QString &text);
+int durationSeconds(const QString &text);
 QString detectUserId(const QString &html);
 
 // ---- CLI（Python）相容 ----

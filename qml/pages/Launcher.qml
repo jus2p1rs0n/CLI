@@ -17,8 +17,8 @@ Rectangle {
 
     readonly property var allItems: {
         var out = []
-        var pages = ["工作台", "帳號", "課程", "報表", "網路", "設定"]
-        var icons = ["space_dashboard", "group", "menu_book", "monitoring", "lan", "tune"]
+        var pages = ["工作台", "帳號", "課程", "報表", "網路", "瀏覽器", "設定"]
+        var icons = ["space_dashboard", "group", "menu_book", "monitoring", "lan", "language", "tune"]
         for (var i = 0; i < pages.length; i++)
             out.push({ group: "頁面", label: pages[i], sub: "前往" + pages[i] + "頁面", icon: icons[i], kind: "page", value: i })
         out.push({ group: "動作", label: "切換深淺色", sub: "在亮色與暗色主題之間切換", icon: "contrast", kind: "action", value: "theme" })

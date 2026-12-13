@@ -561,6 +561,62 @@ void Backend::reloadCourses() {
     m_courses = out;
 }
 
+void Backend::reloadLinkKinds() {
+    QVariantMap out;
+    QFile f(QDir(cliDir()).filePath("link_kinds.json"));
+    if (f.open(QIODevice::ReadOnly)) {
+        QJsonObject items = QJsonDocument::fromJson(f.readAll()).object().value("items").toObject();
+        for (auto it = items.begin(); it != items.end(); ++it) out.insert(it.key(), it.value().toObject().toVariantMap());
+    }
+    m_linkKinds = out;
+    emit linkKindsChanged();
+}
+
+// 一次把多個連結移到某個分類（分類不存在就等於新增）
+void Backend::moveCourses(const QVariant &urls, const QVariant &category) {
+    QString cat = category.toString().trimmed();
+    if (cat.isEmpty() || cat.size() > 64) { emit toast(QStringLiteral("課程分類不可空白，且不得超過 64 個字元。")); return; }
+    QSet<QString> want;
+    for (const QVariant &u : urls.toList()) want.insert(u.toString());
+    int n = 0;
+    for (int i = 0; i < m_courses.size(); ++i) {
+        QVariantMap m = m_courses.at(i).toMap();
+        if (!want.contains(m.value("url").toString()) || m.value("category").toString() == cat) continue;
+        QString prev = m.value("category").toString();
+        m["category"] = cat;
+        if (m.value("alias").toString() == prev) m["alias"] = cat;
+        m_courses[i] = m; ++n;
+    }
+    if (n > 0) { courseChanged(); emit toast(QStringLiteral("已把 %1 個連結移到「%2」").arg(n).arg(cat)); }
+}
+
+// 執行 cool -k：用該帳號的 Cookie 判斷每個連結是影片／學習／不記錄；結果存在 CLI 資料夾的 link_kinds.json
+void Backend::checkLinkKinds(const QVariant &emailV, const QVariant &deepV, const QVariant &audienceV, const QVariant &scopeV) {
+    if (m_kindBusy) { emit toast(QStringLiteral("正在檢查連結類型，請稍候")); return; }
+    QString email = emailV.toString();
+    syncToCli();
+    int idx = cliAccountIndex(email);
+    if (idx < 0) { emit toast(QStringLiteral("CLI 找不到這個帳號，請先登入")); return; }
+    QStringList args{ "-k" };
+    // 年級與範圍由應用程式直接帶入，CLI 就不會再詢問
+    const QString aud = audienceV.toString(), scope = scopeV.toString() == QStringLiteral("all") ? QStringLiteral("all") : QStringLiteral("saved");
+    if (!aud.isEmpty()) args << "--audience" << aud;
+    args << "--scope" << scope;
+    int deep = deepV.toInt();
+    if (deep > 0) args << "--deep" << QString::number(qMin(deep, 10));
+    QList<QPair<QString, QString>> rules;
+    if (cliAccountCount() > 1) rules.append({ QStringLiteral("輸入編號[^\\n]*: ?$"), QString::number(idx + 1) });
+    m_kindBusy = true; emit linkKindsChanged();
+    emit toast(QStringLiteral("cool.py 正在檢查連結類型…（只做 GET，每個連結間隔約 1.2 秒）"));
+    QString sid = runCli(args, "kind", "direct", QStringLiteral("連結類型檢查"), email, rules, [this](int code, const QString &out) {
+        m_kindBusy = false;
+        reloadLinkKinds();
+        if (out.contains(QStringLiteral("已被網站判定失效"))) { emit toast(QStringLiteral("這個帳號的登入已失效（網站端），請先到帳號頁重新登入再檢查")); return; }
+        emit toast(code == 0 ? QStringLiteral("連結類型檢查完成") : QStringLiteral("連結類型檢查失敗，請看網路紀錄裡的輸出"));
+    });
+    if (sid.isEmpty()) { m_kindBusy = false; emit linkKindsChanged(); }
+}
+
 void Backend::saveCourses() {
     // 依 (別名, 分類) 分組，輸出 CLI 相容的 urls.txt（# group: / # category: 以 URL 編碼）
     QList<QPair<QPair<QString, QString>, QStringList>> groups;
@@ -649,6 +705,7 @@ void Backend::initCliSync() {
     syncCliColors(true);
     syncToCli();
     reloadCourses();
+    reloadLinkKinds();
     m_cliWatch = new QFileSystemWatcher(this);
     m_syncTimer = new QTimer(this);
     m_syncTimer->setSingleShot(true); m_syncTimer->setInterval(450);

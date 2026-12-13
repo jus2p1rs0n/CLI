@@ -180,8 +180,8 @@ def _slash_core(mgr: AccountManager, seg: str):
             print(CMD_HELP[key])
             return True
     if not args and raw == "/IG":
-        print("製作者IG：c.pls._")
-        print("https://www.instagram.com/c.pls._/")
+        print("製作者IG：wzhe_1231")
+        print("https://www.instagram.com/wzhe_1231/")
         return True
     if not args and raw == "/INEEDLINK":
         print("連結收藏：")

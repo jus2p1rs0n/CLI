@@ -18,8 +18,8 @@ Window {
     function initialPage() {
         var s = Backend.settings
         if (s.restoreSession !== false && (s.lastPage || 0) > 0)
-            return Math.min(5, Math.max(0, s.lastPage))
-        return Math.max(0, Math.min(5, s.startPage || 0))
+            return Math.min(6, Math.max(0, s.lastPage))
+        return Math.max(0, Math.min(6, s.startPage || 0))
     }
     property string settingsSection: ""
     property bool termOpen: Backend.settings.terminalAutoOpen === true
@@ -55,6 +55,7 @@ Window {
         { label: "課程", icon: "menu_book", sub: "整理課程網址，用指定帳號開啟" },
         { label: "報表", icon: "monitoring", sub: "每月學習時間、門檻與匯出" },
         { label: "網路", icon: "lan", sub: "本程式實際發出的請求、事件與原始數據" },
+        { label: "瀏覽器", icon: "language", sub: "有頭（/show）開出的瀏覽器視窗，由本程式接管與排版" },
         { label: "設定", icon: "tune", sub: "外觀、終端、工作區、報表、隱私" }
     ]
     readonly property int expiredCount: {
@@ -442,7 +443,7 @@ Window {
             Behavior on width { NumberAnimation { duration: M3.dMed; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.standard } }
             height: parent.height - 86 - (Backend.settings.showStatusBar !== false ? 36 : 10)
             Repeater {
-                model: ["pages/Dash.qml", "pages/Accounts.qml", "pages/Courses.qml", "pages/Reports.qml", "pages/Network.qml", "pages/Settings.qml"]
+                model: ["pages/Dash.qml", "pages/Accounts.qml", "pages/Courses.qml", "pages/Reports.qml", "pages/Network.qml", "pages/Browser.qml", "pages/Settings.qml"]
                 delegate: Loader {
                     property bool seen: false
                     readonly property bool current: win.page === index
@@ -452,6 +453,7 @@ Window {
                         if (item.notify) item.notify.connect(win.toast)
                         if (item.toastWith) item.toastWith.connect(win.toastWith)
                         if (item.openTerminal) item.openTerminal.connect(function () { win.termOpen = true })
+                        if (item.host !== undefined) item.host = winHost
                     }
                     Component.onCompleted: if (current) seen = true
                     source: seen ? modelData : ""
@@ -523,6 +525,20 @@ Window {
             }
         }
 
+        // 內嵌瀏覽器：有頭（/show）開出的 Edge/Chrome 視窗由這裡接管並排版（顯示在「瀏覽器」頁面的視窗區）。
+        // 這個元件一直存在（不隨頁面載入），所以視窗一開出來就會被接管；不在瀏覽器頁、被遮罩蓋住時會先隱藏。
+        WindowHost {
+            id: winHost
+            objectName: "winHost"
+            readonly property int browserPage: 5
+            x: stage.x + 16
+            y: stage.y + 76
+            width: stage.width - 32
+            height: stage.height - 76 - 12 - (win.termOpen && !win.termSide ? drawer.height + 8 : 0)
+            active: win.page === browserPage && !win.launcherOpen && !win.locked
+            onCountChanged: if (count > 0) { win.go(browserPage); win.toast("瀏覽器已嵌入「瀏覽器」頁面") }
+        }
+
         // 終端抽屜
         Rectangle {
             id: drawer
@@ -536,8 +552,6 @@ Window {
             color: M3.c.surfaceContainerHigh
             border.width: 1; border.color: M3.alpha(M3.c.outlineVariant, 0.5)
             Behavior on y { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.spring } }
-            // 終端抽屜（含 Chromium/xterm）只在需要時才建立：開啟過終端或仍有 shell 在跑才載入，
-            // 沒有任何終端時整個 WebEngine 會被釋放，閒置記憶體明顯較低。
             // 終端抽屜（含 Chromium/xterm）只在需要時才建立：開啟過終端或仍有 shell 在跑才載入，
             // 沒有任何終端時整個 WebEngine 會被釋放，閒置記憶體明顯較低。
             // 不用 asynchronous / source 網址：實測那樣會把載入 QtWebEngine 模組的約 1.3 秒凍結挪到「第一次開啟終端機」，

@@ -17,6 +17,7 @@ HELP_TEXT = f"""{CYAN}cool.py — coolenglish.edu.tw 終端機工具{RESET}
   {GREEN}cool -g{RESET}, {GREEN}--go{RESET}        開啟課程連結組
   {GREEN}cool -u{RESET}, {GREEN}--url{RESET}       新增／刪除課程連結
   {GREEN}cool -t{RESET}, {GREEN}--time{RESET}      取得學習時數
+  {GREEN}cool -k{RESET}, {GREEN}--kind{RESET}      判斷連結是影片、學習還是不記錄
   {GREEN}cool -n{RESET}, {GREEN}--name{RESET}      重新命名帳號／連結組
   {GREEN}cool -c{RESET}, {GREEN}--color{RESET}     自訂顏色
   {GREEN}cool -v{RESET}, {GREEN}--version{RESET}   顯示版本
@@ -127,6 +128,32 @@ CMD_HELP = {
 {YELLOW}範例{RESET}
   {GREEN}cool -u -w{RESET}
 {YELLOW}相關{RESET}  cool -u 單筆新增／刪除｜cool -g 開啟連結組""",
+
+    "kind": f"""{CYAN}cool -k / cool --kind{RESET}  判斷課程連結是「影片」「學習」還是「不記錄」
+{YELLOW}用法{RESET}
+  cool -k [--audience 年級] [--scope saved|all] [--deep N] [--file 網址檔]
+{YELLOW}說明{RESET}
+  用你選的帳號 Cookie，對 cool -u 存的每個連結送一次 GET，從頁面 HTML 判斷它屬於哪一類。
+  結果存到 link_kinds.json，桌面程式的「課程」頁會顯示標籤，並在「以為會記錄但其實不記錄」或
+  「影片與學習混在同一組」時提醒你移動。
+{YELLOW}運作方式{RESET}
+  影片＝頁面有影片事件端點或 <video>；學習＝有記錄腳本但沒有影片線索（聽力、口說也算學習）；
+  不記錄＝沒有任何記錄腳本，或頁面寫著「外掛式課程／無法紀錄學習時數／不認列」。
+  課程首頁通常沒有腳本（內容在活動頁），會標「不確定」；加 --deep N 會再看前 N 個活動頁。
+  一開始會先問你的年級（國小／國中／普高／技高）：有些課程只開放給特定年級，例如技高區的課程，
+  國小、國中的帳號看不到。再問要檢查「已儲存的連結」還是「該年級全部課程」。
+{YELLOW}選項{RESET}
+  --audience 年級   國小／國中／普高／技高，不問直接指定
+  --scope saved|all saved＝cool -u 已儲存的連結；all＝該年級全部課程（自動至少看 1 個活動頁）
+  --deep N     課程頁再看前 N 個活動頁（最多 10）。檢視活動頁可能讓 Moodle 記下「已檢視」，建議用測試帳號
+  --file 檔    只檢查檔案裡的網址（每行一個），不更新 link_kinds.json
+{YELLOW}注意{RESET}
+  只做 GET、不執行頁面 JavaScript，不會產生停留時間或影片事件；登出、刪除、提交、作答類網址一律不碰；
+  請求間隔至少 1.2 秒。這是依頁面 HTML 的推測，實際算進哪種時數要對照 cool -t。
+{YELLOW}範例{RESET}
+  {GREEN}cool -k{RESET}
+  {GREEN}cool -k --deep 3{RESET}
+{YELLOW}相關{RESET}  cool -u 管理連結｜cool -t 查時數｜cool -g 開啟連結組""",
 
     "time": f"""{CYAN}cool -t / cool --time{RESET}  取得學習時數
 {YELLOW}用法{RESET}
