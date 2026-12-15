@@ -508,12 +508,12 @@ Item {
                                     width: parent.width - 620
                                     spacing: 1
                                     Text {
-                                        text: modelData.c.alias
+                                        text: modelData.c.alias; maximumLineCount: 1
                                         color: M3.c.onSurface; font.pixelSize: M3.tBody; font.weight: Font.Medium
                                         elide: Text.ElideRight; width: parent.width
                                     }
                                     Text {
-                                        text: modelData.c.url
+                                        text: modelData.c.url; maximumLineCount: 1
                                         color: M3.c.onSurfaceVariant; font.pixelSize: 10
                                         elide: Text.ElideMiddle; width: parent.width
                                     }
@@ -642,7 +642,7 @@ Item {
         id: addDlg
         objectName: "addCourseDlg"
         title: "新增課程網址"
-        subtitle: "貼上課程網址，會加入本機清單；大量匯入可在終端機用 cool -u。"
+        subtitle: "可一次貼上多個網址（含雜訊文字也行），每個網址各存一筆。"
         icon: "add_link"
         preferredWidth: 560
         Field { id: urlField; label: "課程網址" }

@@ -645,9 +645,18 @@ void Backend::saveCourses() {
 }
 
 void Backend::addCourse(const QVariant &a0, const QVariant &a1, const QVariant &a2) {
-    QString url = a0.toString().trimmed(), cat = a1.toString().trimmed(), alias = a2.toString().trimmed();
-    QUrl q(url);
-    if (!q.isValid() || (q.scheme() != "http" && q.scheme() != "https")) { emit toast(QStringLiteral("只接受 http 或 https 網址。")); return; }
+    // 貼上的文字可能含很多網址（換行、空白、中文標點或直接黏在一起），逐一抓出來，不可整段當成一個網址
+    static const QRegularExpression re(QStringLiteral("https?://(?:(?!(?<![=])https?://)[^\\s\"'<>，。、；！？（）【】「」])+"),
+                                       QRegularExpression::CaseInsensitiveOption);
+    QStringList found;
+    for (auto it = re.globalMatch(a0.toString()); it.hasNext();) {
+        QString u = it.next().captured(0);
+        while (u.endsWith(',') || u.endsWith(';') || u.endsWith(')')) u.chop(1);
+        QUrl q(u);
+        if (q.isValid() && !q.host().isEmpty()) found << u;
+    }
+    if (found.isEmpty()) { emit toast(QStringLiteral("只接受 http 或 https 網址。")); return; }
+    QString cat = a1.toString().simplified(), alias = a2.toString().simplified();
     if (cat.isEmpty()) cat = QStringLiteral("未分類");
     if (cat.size() > 64 || alias.size() > 64) { emit toast(QStringLiteral("課程分類／別名不得超過 64 個字元。")); return; }
     auto norm = [](QString u) {
@@ -656,17 +665,26 @@ void Backend::addCourse(const QVariant &a0, const QVariant &a1, const QVariant &
         while (t.endsWith('/')) t.chop(1);
         return t;
     };
+    QHash<QString, QString> have;
     for (const auto &v : m_courses) {
         QVariantMap c = v.toMap();
-        if (norm(c.value("url").toString()) == norm(url)) {
-            emit toast(QStringLiteral("重複網址，已拒絕加入：已存在於「%1」").arg(c.value("alias").toString())); return;
-        }
+        have.insert(norm(c.value("url").toString()), c.value("alias").toString());
     }
-    QVariantMap m; m["id"] = m_courses.size() + 1; m["url"] = url; m["category"] = cat;
-    m["alias"] = alias.isEmpty() ? cat : alias; m["opens"] = 0; m["opened"] = QStringLiteral("尚未開啟"); m["openedAt"] = QString();
-    m_courses.append(m);
+    int added = 0, dup = 0;
+    QString dupIn;
+    for (const QString &url : found) {
+        const QString key = norm(url);
+        if (have.contains(key)) { ++dup; dupIn = have.value(key); continue; }
+        have.insert(key, alias.isEmpty() ? cat : alias);
+        QVariantMap m; m["id"] = m_courses.size() + 1; m["url"] = url; m["category"] = cat;
+        m["alias"] = alias.isEmpty() ? cat : alias; m["opens"] = 0; m["opened"] = QStringLiteral("尚未開啟"); m["openedAt"] = QString();
+        m_courses.append(m);
+        ++added;
+    }
+    if (added == 0) { emit toast(QStringLiteral("重複網址，已拒絕加入：已存在於「%1」").arg(dupIn)); return; }
     courseChanged();
-    emit toast(QStringLiteral("已儲存 1 個網址（與 cool -u 同步）"));
+    emit toast(QStringLiteral("已儲存 %1 個網址（與 cool -u 同步）").arg(added)
+               + (dup ? QStringLiteral("，略過 %1 個重複").arg(dup) : QString()));
 }
 
 void Backend::setCourseCategory(const QVariant &a0, const QVariant &a1) {
