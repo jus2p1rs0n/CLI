@@ -13,7 +13,7 @@
 | `setup-app.bat` | 桌面版：上面的環境，再從 Releases 下載桌面程式到 `desktop\`、補裝 VC++ 執行階段，然後開啟 |
 
 需要 Windows 10/11、Microsoft Edge 或 Chrome。
-桌面版下載的是最新的[發行版](https://github.com/jus2p1rs0n/CLI/releases/latest)；目前的 v1.0.0 不含最新功能。
+桌面版下載的是最新的[發行版](https://github.com/jus2p1rs0n/CLI/releases/latest)。
 舊的 Python + Electron 版另存在 `legacy-python-electron` 發行版。
 
 ---

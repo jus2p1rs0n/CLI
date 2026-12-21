@@ -6,6 +6,7 @@
 #   cooltest.exe、各種 .log／.out、xterm/test.html、*.full.ttf（字型來源檔）、PDB、個人資料（accounts.json、cookies、avatars、urls.txt、credentials）。
 param([string]$Version = 'dev')
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 $root = $PSScriptRoot
 $build = Join-Path $root 'build-main'
 $name = 'Cool-Desktop-win64'
@@ -21,17 +22,16 @@ foreach ($pat in $runtimeFiles) { Copy-Item (Join-Path $build $pat) $app -Force 
 $runtimeDirs = 'conpty', 'generic', 'iconengines', 'imageformats', 'networkinformation', 'platforms', 'position', 'qml', 'resources', 'styles', 'tls', 'translations'
 foreach ($d in $runtimeDirs) { if (Test-Path (Join-Path $build $d)) { Copy-Item (Join-Path $build $d) $app -Recurse -Force } }
 
-# ── app 外：QML、CLI、xterm、字型（robocopy 排除個人資料與開發檔）──
-function Copy-Clean($src, $dst, [string[]]$xd = @(), [string[]]$xf = @()) {
-    $xdAll = @('__pycache__', '.git') + $xd
-    $xfAll = @('*.pyc', '*.log', '*.out') + $xf
-    robocopy $src $dst /E /NFL /NDL /NJH /NJS /NP /XD $xdAll /XF $xfAll | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "robocopy 失敗：$src ($LASTEXITCODE)" }
+# ── app 外：QML、CLI、xterm、字型 ──
+# 只複製 git 追蹤中的檔案（白名單）：本機的密碼檔、帳號、Cookie、頭像、設定永遠進不了發行包。
+$tracked = git -C $root -c core.quotepath=off ls-files -- qml cli xterm assets
+if ($LASTEXITCODE -ne 0 -or -not $tracked) { throw '無法用 git 列出要打包的檔案' }
+foreach ($rel in $tracked) {
+    if ($rel -like '*.full.ttf' -or $rel -eq 'xterm/test.html') { continue }   # 字型來源檔與測試頁執行時用不到
+    $dst = Join-Path $out $rel
+    New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $root $rel) $dst
 }
-Copy-Clean (Join-Path $root 'qml') (Join-Path $out 'qml')
-Copy-Clean (Join-Path $root 'cli') (Join-Path $out 'cli') @('cookies', 'avatars') @('accounts.json', 'urls.txt', 'link_kinds.json', 'credentials.json', 'colors.json', 'network.json', 'reports.json', 'settings.json', 'cli_settings.json', 'focus_log.json')
-Copy-Clean (Join-Path $root 'xterm') (Join-Path $out 'xterm') @() @('test.html')
-Copy-Clean (Join-Path $root 'assets') (Join-Path $out 'assets') @() @('*.full.ttf')   # *.full.ttf 是產生精簡字型的來源檔，執行時用不到
 foreach ($f in 'setup-app.bat', 'setup-cli.bat', 'setup.ps1') { Copy-Item (Join-Path $root $f) $out -Force }
 Copy-Item (Join-Path $root 'packaging\README-user.txt') (Join-Path $out '使用說明.txt') -Force
 if (Test-Path (Join-Path $root 'LICENSE')) { Copy-Item (Join-Path $root 'LICENSE') $out -Force }
@@ -39,7 +39,7 @@ if (Test-Path (Join-Path $root 'THIRD_PARTY_NOTICES.md')) { Copy-Item (Join-Path
 
 # ── 自我檢查：發佈資料夾裡不該出現的東西 ──
 $bad = Get-ChildItem $out -Recurse -Force | Where-Object {
-    $_.FullName -match '\\(CMakeFiles|\.qt|qmltooling|__pycache__|cookies|avatars)(\\|$)|_autogen|\\(accounts|credentials|urls)\.(json|txt)$|\.(pdb|ilk|obj|ninja|cmake|log|out|pyc|cpp)$|cooltest|test\.html|build\.ninja|\.full\.ttf$'
+    $_.FullName -match '\\(CMakeFiles|\.qt|qmltooling|__pycache__|cookies|avatars)(\\|$)|_autogen|\\(accounts|credentials|urls|colors|link_kinds|cli_settings|focus_log|reports)\.(json|txt)$|\.cool_passwd$|\.(pdb|ilk|obj|ninja|cmake|log|out|pyc|cpp)$|cooltest|test\.html|build\.ninja|\.full\.ttf$'
 }
 if ($bad) { $bad | ForEach-Object { Write-Host "不該出現：$($_.FullName)" -ForegroundColor Red }; throw '發佈資料夾含有開發或個人檔案' }
 
