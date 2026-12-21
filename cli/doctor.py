@@ -128,7 +128,7 @@ def checks(net: bool = False) -> list[tuple[str, str, str, str]]:
         t0 = time.monotonic()
         try:
             req = urllib.request.Request(BASE_URL + "/", method="GET")
-            with urllib.request.urlopen(req, timeout=int(cfg.get("net.check_timeout")), context=ssl.create_default_context()) as resp:
+            with urllib.request.urlopen(req, timeout=int(cfg.get("net.check_timeout"))) as resp:
                 ms = (time.monotonic() - t0) * 1000
                 add(OK if ms < 3000 else WARN, "連線 Cool English", f"HTTP {resp.status}，{ms:.0f} 毫秒")
         except Exception as e:

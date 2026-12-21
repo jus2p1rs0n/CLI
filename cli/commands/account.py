@@ -923,11 +923,7 @@ def cmd_status(mgr: AccountManager, selected=None):
             class _NoRedirect(urllib.request.HTTPRedirectHandler):
                 def redirect_request(self, req, fp, code, msg, headers, newurl):
                     return None
-            context = ssl._create_unverified_context()
-            opener = urllib.request.build_opener(
-                urllib.request.HTTPSHandler(context=context),
-                _NoRedirect,
-            )
+            opener = urllib.request.build_opener(_NoRedirect)
             try:
                 response = opener.open(request, timeout=int(_cfg.get("net.check_timeout")))
                 final_url = response.geturl()
