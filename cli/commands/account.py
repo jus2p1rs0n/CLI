@@ -8,6 +8,7 @@ from ..accounts import *
 from ..ui import *
 from ..playwright_log import attach_context_logging, launch_browser
 from ..modifiers import get_current as _current_mods
+from .. import settings as _cfg
 from .urls import load_course_groups, load_urls, save_course_groups, _arrow_pick, _is_windows_tty
 
 def _looks_like_profile_verification(html: str, url: str) -> bool:
@@ -62,6 +63,8 @@ _CONFIRM_BUTTON = re.compile(r"^\s*(繼續|完成|Continue|Done)\s*$", re.I)
 def _press_confirm(page, pressed: set) -> None:
     """通行密鑰等驗證完成後，幫使用者按下 Google 頁面的「繼續／完成」。同一頁只按一次。"""
     from urllib.parse import urlsplit
+    if not _cfg.get("login.autoconfirm"):
+        return
     try:
         u = urlsplit(page.url)
         if not (u.hostname or "").startswith("accounts.google.") or (u.hostname, u.path) in pressed:
@@ -74,9 +77,11 @@ def _press_confirm(page, pressed: set) -> None:
         pass
 
 
-def _wait_for_login(page, seconds: int = 300) -> bool:
+def _wait_for_login(page, seconds: int | None = None) -> bool:
     """等使用者在可見的瀏覽器完成驗證；完成立即返回，視窗被關掉就放棄。"""
     pressed: set = set()
+    if seconds is None:
+        seconds = int(_cfg.get("login.wait")) * 60
     for _ in range(seconds * 2):
         if _is_logged_in(page):
             return True
@@ -924,7 +929,7 @@ def cmd_status(mgr: AccountManager, selected=None):
                 _NoRedirect,
             )
             try:
-                response = opener.open(request, timeout=10)
+                response = opener.open(request, timeout=int(_cfg.get("net.check_timeout")))
                 final_url = response.geturl()
                 body = response.read(4096).decode("utf-8", errors="replace")
                 valid = "login" not in final_url.lower() and "logintoken" not in body[:3000]

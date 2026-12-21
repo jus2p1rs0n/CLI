@@ -5,8 +5,11 @@
 
 ## 下載（免編譯）
 
-到 **[Releases](https://github.com/b0933223169-coder/CLI/releases/latest)** 下載 `Cool-Desktop-win64-v1.0.0.zip`，解壓縮後雙擊 `Start Cool Desktop.bat`。
-需要 Windows 10/11、Python 3.10+（加入 PATH）、Microsoft Edge 或 Chrome。舊的 Python + Electron 版另存在 `legacy-python-electron` 發行版。
+到 **[Releases](https://github.com/jus2p1rs0n/CLI/releases/latest)** 下載 `Cool-Desktop-win64-v1.0.0.zip`，解壓縮後雙擊 `Start Cool Desktop.bat`。
+需要 Windows 10/11、Microsoft Edge 或 Chrome。Python 3.10+ 沒裝也沒關係，啟動腳本會幫你安裝。
+（v1.0.0 的 zip 還是舊的啟動檔，不會自動安裝 Python；請先自行安裝，或改用下面的原始碼方式。）
+
+**下載原始碼（Code → Download ZIP）的用法：** 解壓縮後雙擊 `setup.bat`。它會檢查並安裝 Python 與套件，然後開啟命令列版 `cool.py`。舊的 Python + Electron 版另存在 `legacy-python-electron` 發行版。
 
 ---
 

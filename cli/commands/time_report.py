@@ -7,6 +7,7 @@ from ..security import *
 from ..accounts import *
 from ..ui import *
 from html.parser import HTMLParser
+from .. import settings as _cfg
 
 
 class _TimeTableParser(HTMLParser):
@@ -55,6 +56,32 @@ def _extract_time_rows(html: str) -> list[list[str]]:
 
 
 ZERO_TIME = "00小時 00分 00秒"
+
+
+def _goal() -> int:
+    """每月目標小時數（設定 study.month_goal，預設 12）。"""
+    return int(_cfg.get("study.month_goal"))
+
+
+def _seconds(cell: str) -> int:
+    """「05小時 12分 30秒」→ 秒數；看不懂回傳 0。"""
+    nums = {unit: int(n) for n, unit in re.findall(r"(\d+)\s*(小時|分|秒)", cell)}
+    return nums.get("小時", 0) * 3600 + nums.get("分", 0) * 60 + nums.get("秒", 0)
+
+
+def goal_line(rows: list[list[str]], month: str | None = None) -> str | None:
+    """本月目標進度一行：「本月目標 12 小時　▓▓▓░░░　已 3 小時 12 分 30 秒（26%）」。"""
+    month = month or datetime.now().strftime("%Y/%m")
+    row = next((r for r in rows if r[0] == month), None)
+    goal = _goal()
+    if not row or goal <= 0:
+        return None
+    done = _seconds(row[1])
+    ratio = min(1.0, done / (goal * 3600))
+    bar = "▓" * round(ratio * 20) + "░" * (20 - round(ratio * 20))
+    left = max(0, goal * 3600 - done)
+    tail = "已達標 ✓" if left == 0 else f"還差 {left // 3600} 小時 {left % 3600 // 60:02d} 分 {left % 60:02d} 秒"
+    return f"本月目標 {goal} 小時　{bar}　{done // 3600} 小時 {done % 3600 // 60:02d} 分 {done % 60:02d} 秒（{int(done * 100 / (goal * 3600))}%）　{tail}"
 
 
 def _with_current_month(rows: list[list[str]], month: str | None = None) -> list[list[str]]:
@@ -120,16 +147,19 @@ def _render_time_rows(rows: list[list[str]], url: str, account: str) -> str | No
         cells = (" " * gap).join(pad(row[index], column_widths[index]) for index in range(4))
         if row[0] == current_month:
             match = re.search(r"(\d+)\s*小時", row[1])
-            under_threshold = bool(match and int(match.group(1)) < 12)
+            under_threshold = bool(match and int(match.group(1)) < _goal())
             label = " ← 當月 未達標" if under_threshold else " ← 當月"
             lines.append(tline(_apply_color("cur", f"▶ {cells}{label}")))
         else:
             match = re.search(r"(\d+)\s*小時", row[1])
-            if match and int(match.group(1)) < 12:
+            if match and int(match.group(1)) < _goal():
                 lines.append(tline(_apply_color("low", f"  {cells}  未達標")))
             else:
                 lines.append(tline(f"  {cells}"))
     lines.append(tline("  " + _apply_color("sep", "─" * table_width)))
+    extra = goal_line(rows)
+    if extra:
+        lines.append(center(_apply_color("cur", extra)) if width(extra) < terminal_width else tline("  " + extra))
     return "\n".join(lines)
 
 

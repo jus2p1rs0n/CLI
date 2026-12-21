@@ -11,6 +11,7 @@ from .version import *
 from .repl import *
 from .dispatch import dispatch, help_key_for, HELP_FLAGS
 from .modifiers import MODIFIERS
+from . import settings as _settings
 from .commands.account import *
 from .commands.time_report import *
 from .commands.urls import *
@@ -288,7 +289,8 @@ def main():
             sys.exit(1)
         sys.argv = [sys.argv[0], *privileged_args]
 
-    apply_terminal_colors()
+    if _settings.get("ui.apply_colors"):
+        apply_terminal_colors()
 
     if len(sys.argv) == 2 and sys.argv[1] in ("/exit", "/quit", "-e", "--exit"):
         sys.exit(0)

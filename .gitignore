@@ -56,6 +56,8 @@ coolqml-mingw-backup.exe
 # ── 本機密碼、檢查結果、時數報表（個人資料）──
 cli/.cool_passwd
 cli/link_kinds.json
+cli/cli_settings.json
+cli/focus_log.json
 cli/reports.json
 
 # ── qmake 產生的檔案 ──

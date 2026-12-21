@@ -8,6 +8,7 @@ from ..accounts import *
 from ..ui import *
 from ..playwright_log import attach_context_logging, launch_browser
 from ..modifiers import get_current as _current_mods, format_duration
+from .. import settings as _cfg
 import html
 import urllib.error
 import urllib.parse
@@ -796,7 +797,7 @@ def cmd_url(mgr: "AccountManager", args: list[str]):
 def cmd_go(mgr: "AccountManager", args: list[str]):
     """Select one or more saved link groups and open them in Playwright."""
     mods = _current_mods()
-    show_browser = mods.show
+    show_browser = mods.show or bool(_cfg.get("go.show"))
     # 允許 a|b、a | b、a,b、a b 等寫法：把所有參數併成同一個選擇字串
     selectors = [" ".join(args).strip()]
     selectors = [x for x in selectors if x]
@@ -835,7 +836,8 @@ def cmd_go(mgr: "AccountManager", args: list[str]):
     if not urls:
         note("WARN", "所選連結組沒有可開啟的網址。")
         return
-    _run_course_urls(mgr, urls, show_browser, mods.timer)
+    timer = mods.timer if mods.timer is not None else (int(_cfg.get("go.timer")) * 60 or None)   # 設定的預設開啟時間
+    _run_course_urls(mgr, urls, show_browser, timer)
 
 def _wait_with_timer(page, seconds: int, count: int) -> None:
     """等到計時結束自動回傳；中途按 Enter（或 Ctrl+C）可提前結束。"""

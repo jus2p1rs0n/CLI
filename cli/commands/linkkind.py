@@ -12,6 +12,7 @@ from ..accounts import *
 from ..ui import *
 from .urls import load_course_groups
 from .account import _choose_account_interactive
+from .. import settings as _cfg
 from html.parser import HTMLParser
 from urllib.parse import urlparse, urljoin
 
@@ -208,7 +209,7 @@ class _Fetcher:
             time.sleep(self.delay - gap)
         self._last = time.monotonic()
         req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "zh-TW,zh;q=0.9"}, method="GET")
-        with self.opener.open(req, timeout=30) as resp:
+        with self.opener.open(req, timeout=int(_cfg.get("net.page_timeout"))) as resp:
             self.count += 1
             return resp.status, resp.geturl(), resp.read(_MAX_BODY).decode("utf-8", "replace")
 
@@ -306,7 +307,7 @@ def _ask_choice(title: str, options: list[str], default: int = 1) -> int | None:
 
 
 def cmd_kind(mgr: AccountManager, args: list[str]):
-    deep = 0
+    deep = int(_cfg.get("kind.deep"))
     only_file = None
     audience = None
     scope = None
@@ -329,6 +330,10 @@ def cmd_kind(mgr: AccountManager, args: list[str]):
         return
     # 先問年級：有些課程只開放給特定年級，國小、國中的人在技高區找不到
     last = load_kinds().get("audience")
+    preset = _cfg.get("kind.audience")
+    if audience is None and preset in AUDIENCES and not only_file:
+        audience = preset                                    # 設定裡已經選好年級，就不再問
+        note("INFO", f"年級：{audience}（來自 /set kind.audience）")
     if audience is None and not only_file:
         d = AUDIENCES.index(last) + 1 if last in AUDIENCES else 1
         pick = _ask_choice("你是哪個年級？（決定要檢查哪些課程）", [a + (f"（上次）" if a == last else "") for a in AUDIENCES], d)

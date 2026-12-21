@@ -10,6 +10,7 @@ Windows 主控台內建的 input()（cooked read）會記住「提示符號開�
 """
 from __future__ import annotations
 import sys
+import time
 import unicodedata
 
 _history: list[str] = []
@@ -29,6 +30,80 @@ def _width(s: str) -> int:
 def _visible_len(prompt: str) -> int:
     import re
     return _width(re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", prompt))
+
+
+def _poke() -> None:
+    """告訴常駐小寵物「使用者還在」（牠閒置太久會睡著）。"""
+    try:
+        from . import pet_strip
+        pet_strip.poke()
+    except Exception:
+        pass
+
+
+_CSI_KEYS = {"A": "H", "B": "P", "C": "M", "D": "K", "H": "G", "F": "O"}       # → msvcrt 的第二個位元組
+_TILDE_KEYS = {"1": "G", "7": "G", "4": "O", "8": "O", "3": "S"}
+
+
+def _input_begin() -> bool:
+    try:
+        from . import pet_strip
+        return pet_strip.input_begin()
+    except Exception:
+        return False
+
+
+def _input_end(active: bool) -> None:
+    if active:
+        try:
+            from . import pet_strip
+            pet_strip.input_end()
+        except Exception:
+            pass
+
+
+def _read_escape(msvcrt) -> list[str]:
+    """讀一段 ESC 開頭的序列。回傳要交給編輯器的字元；滑鼠與看不懂的序列回傳 []（吞掉）。"""
+    import time
+
+    def get(wait: float = 0.03):
+        t0 = time.monotonic()
+        while not msvcrt.kbhit():
+            if time.monotonic() - t0 > wait:
+                return None
+            time.sleep(0.001)
+        return msvcrt.getwch()
+
+    c = get()
+    if c is None:
+        return ["\x1b"]                                   # 單獨的 Esc
+    if c == "O":
+        c2 = get()
+        k = _CSI_KEYS.get(c2 or "")
+        return ["\xe0", k] if k else []
+    if c != "[":
+        return []                                          # Alt+某鍵：忽略
+    params = ""
+    while True:
+        c = get()
+        if c is None:
+            return []
+        if "@" <= c <= "~":
+            break
+        params += c
+    if params.startswith("<") and c in "Mm":
+        try:
+            b, x, y = (int(v) for v in params[1:].split(";"))
+        except ValueError:
+            return []
+        try:
+            from . import pet_strip
+            pet_strip.mouse(b, x - 1, y - 1, c == "M")
+        except Exception:
+            pass
+        return []
+    k = _TILDE_KEYS.get(params.split(";")[0]) if c == "~" else _CSI_KEYS.get(c)
+    return ["\xe0", k] if k else []
 
 
 def read_line(prompt: str) -> str:
@@ -78,82 +153,106 @@ def read_line(prompt: str) -> str:
             out.write(" " * extra)
             left(extra)
 
-    while True:
-        ch = msvcrt.getwch()
-        if ch in ("\r", "\n"):
-            out.write("\r\n")
-            out.flush()
-            line = "".join(buf)
-            if line.strip() and (not _history or _history[-1] != line):
-                _history.append(line)
-            return line
-        if ch == "\x03":
-            out.write("\r\n")
-            out.flush()
-            raise KeyboardInterrupt
-        if ch == "\x04" or ch == "\x1a":
-            if not buf:
+    mouse_mode = _input_begin()
+    pending: list[str] = []
+
+    def nextch() -> str:
+        """下一個字元。滑鼠模式（虛擬終端機輸入）時，把方向鍵等跳脫序列轉回舊式的 \xe0＋代碼，滑鼠序列交給小寵物。"""
+        if pending:
+            return pending.pop(0)
+        while True:
+            if mouse_mode:
+                # 阻塞的 getwch 收不到終端機送來的滑鼠序列（實測），要先用 kbhit 輪詢到有東西再讀
+                while not msvcrt.kbhit():
+                    time.sleep(0.01)
+            ch = msvcrt.getwch()
+            if not mouse_mode or ch != "\x1b":
+                return ch
+            toks = _read_escape(msvcrt)
+            if toks:
+                pending.extend(toks[1:])
+                return toks[0]
+
+    try:
+        while True:
+            ch = nextch()
+            _poke()
+            if ch in ("\r", "\n"):
                 out.write("\r\n")
                 out.flush()
-                raise EOFError
-            continue
-        if ch in ("\x00", "\xe0"):
-            k = msvcrt.getwch()
-            if k == "K" and pos > 0:                     # ←
-                pos -= 1
-                left(_w(buf[pos]))
-            elif k == "M" and pos < len(buf):            # →
-                right(_w(buf[pos]))
-                pos += 1
-            elif k == "G":                               # Home
-                left(_width("".join(buf[:pos])))
+                line = "".join(buf)
+                if line.strip() and (not _history or _history[-1] != line):
+                    _history.append(line)
+                return line
+            if ch == "\x03":
+                out.write("\r\n")
+                out.flush()
+                raise KeyboardInterrupt
+            if ch == "\x04" or ch == "\x1a":
+                if not buf:
+                    out.write("\r\n")
+                    out.flush()
+                    raise EOFError
+                continue
+            if ch in ("\x00", "\xe0"):
+                k = nextch()
+                if k == "K" and pos > 0:                     # ←
+                    pos -= 1
+                    left(_w(buf[pos]))
+                elif k == "M" and pos < len(buf):            # →
+                    right(_w(buf[pos]))
+                    pos += 1
+                elif k == "G":                               # Home
+                    left(_width("".join(buf[:pos])))
+                    pos = 0
+                elif k == "O":                               # End
+                    right(_width("".join(buf[pos:])))
+                    pos = len(buf)
+                elif k == "S" and pos < len(buf):            # Delete
+                    old = _width("".join(buf[pos:]))
+                    del buf[pos]
+                    redraw_tail(old)
+                elif k == "H" and hist_i > 0:                # ↑
+                    if hist_i == len(_history):
+                        saved = "".join(buf)
+                    hist_i -= 1
+                    replace_all(_history[hist_i])
+                elif k == "P" and hist_i < len(_history):    # ↓
+                    hist_i += 1
+                    replace_all(saved if hist_i == len(_history) else _history[hist_i])
+                out.flush()
+                continue
+            if ch in ("\x08", "\x7f"):                       # Backspace
+                if pos > 0:
+                    pos -= 1
+                    w = _w(buf[pos])
+                    old = _width("".join(buf[pos:]))
+                    del buf[pos]
+                    left(w)
+                    redraw_tail(old)
+            elif ch == "\x15":                               # Ctrl+U：刪到行首
+                prefix_w = _width("".join(buf[:pos]))
+                left(prefix_w)
+                del buf[:pos]
                 pos = 0
-            elif k == "O":                               # End
-                right(_width("".join(buf[pos:])))
-                pos = len(buf)
-            elif k == "S" and pos < len(buf):            # Delete
+                tail = "".join(buf)
+                out.write(tail + " " * prefix_w)
+                left(prefix_w + _width(tail))
+            elif ch == "\x0b":                               # Ctrl+K：刪到行尾
                 old = _width("".join(buf[pos:]))
-                del buf[pos]
-                redraw_tail(old)
-            elif k == "H" and hist_i > 0:                # ↑
-                if hist_i == len(_history):
-                    saved = "".join(buf)
-                hist_i -= 1
-                replace_all(_history[hist_i])
-            elif k == "P" and hist_i < len(_history):    # ↓
-                hist_i += 1
-                replace_all(saved if hist_i == len(_history) else _history[hist_i])
+                del buf[pos:]
+                out.write(" " * old)
+                left(old)
+            elif ch == "\x1b":                               # Esc：清空整行
+                replace_all("")
+            elif ch >= " ":
+                buf.insert(pos, ch)
+                pos += 1
+                if pos == len(buf):
+                    out.write(ch)
+                else:
+                    out.write(ch)
+                    redraw_tail()
             out.flush()
-            continue
-        if ch in ("\x08", "\x7f"):                       # Backspace
-            if pos > 0:
-                pos -= 1
-                w = _w(buf[pos])
-                old = _width("".join(buf[pos:]))
-                del buf[pos]
-                left(w)
-                redraw_tail(old)
-        elif ch == "\x15":                               # Ctrl+U：刪到行首
-            prefix_w = _width("".join(buf[:pos]))
-            left(prefix_w)
-            del buf[:pos]
-            pos = 0
-            tail = "".join(buf)
-            out.write(tail + " " * prefix_w)
-            left(prefix_w + _width(tail))
-        elif ch == "\x0b":                               # Ctrl+K：刪到行尾
-            old = _width("".join(buf[pos:]))
-            del buf[pos:]
-            out.write(" " * old)
-            left(old)
-        elif ch == "\x1b":                               # Esc：清空整行
-            replace_all("")
-        elif ch >= " ":
-            buf.insert(pos, ch)
-            pos += 1
-            if pos == len(buf):
-                out.write(ch)
-            else:
-                out.write(ch)
-                redraw_tail()
-        out.flush()
+    finally:
+        _input_end(mouse_mode)

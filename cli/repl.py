@@ -16,11 +16,27 @@ from .commands.urls import *
 from .modifiers import MODIFIER_NAMES_RE, MODIFIERS, normalize_text, parse_modifiers
 from .runner import run_with_modifiers, EXIT
 from .dispatch import dispatch, HELP_FLAGS, SLASH_HELP, suggest
+from .logo import show_logo
+from .focus import run_focus
+from .doctor import run_doctor
+from .story import show_story
+from .pet import run_pet, ambient_visit
+from . import settings as _settings
+from .settings_ui import run_set, startup, break_reminder, after_command
+from . import pet_strip
 
-PROMPT = f"{CYAN}cool>{RESET} "
+_PROMPTS = {"cool": "cool>", "arrow": "❯", "learn": "學習>", "star": "✦ cool>"}
+
+
+def _prompt() -> str:
+    clock = time.strftime("[%H:%M] ") if _settings.get("repl.show_clock") else ""
+    return f"\033[2m{clock}{RESET}{CYAN}{_PROMPTS.get(_settings.get('repl.prompt'), 'cool>')}{RESET} "
+
+
+PROMPT = f"{CYAN}cool>{RESET} "                 # 預設值（舊程式碼還會引用）
 HISTORY_FILE = _BASE / ".cool_history"
 
-_SLASH_WORDS = r"clear|cls|c|passwd|pwd|exit|quit|q|help|h|IG|INEEDLINK"
+_SLASH_WORDS = r"clear|cls|c|passwd|pwd|exit|quit|q|help|h|IG|INEEDLINK|logo|story|pet|set|focus|doctor"
 
 # `| /timer 5` 當成 `> /timer 5`（容錯：使用者常把修飾符接在 | 後面）
 # 例外：後面接著 -h / --help 時是在查說明（`/clear | /at -h | /show -h`），仍然當成串接
@@ -145,7 +161,7 @@ def _run_with_groups(mgr, seg: str, groups: list[str]):
     return True
 
 
-_SLASH_NAMES = ("clear", "cls", "c", "passwd", "pwd", "exit", "quit", "q", "help", "h", "IG", "INEEDLINK")
+_SLASH_NAMES = ("clear", "cls", "c", "passwd", "pwd", "exit", "quit", "q", "help", "h", "IG", "INEEDLINK", "logo", "story", "pet", "set", "focus", "doctor")
 
 
 def _run_slash(mgr: AccountManager, seg: str):
@@ -183,6 +199,18 @@ def _slash_core(mgr: AccountManager, seg: str):
         print("製作者IG：wzhe_1231")
         print("https://www.instagram.com/wzhe_1231/")
         return True
+    if cmd.lower() == "story" and len(args) <= 1 and all(a.isdigit() for a in args):
+        return show_story(int(args[0]) if args else 1)
+    if cmd.lower() == "set":
+        return run_set(args)
+    if cmd.lower() == "focus":
+        return run_focus(args)
+    if cmd.lower() == "doctor":
+        return run_doctor(args)
+    if cmd.lower() == "pet":
+        return run_pet(args)
+    if not args and cmd.lower() == "logo":
+        return show_logo()
     if not args and raw == "/INEEDLINK":
         print("連結收藏：")
         print("https://docs.google.com/document/d/14c3QKaOBrai301l9r5-XlVf2EXsO9io-mFBwQ-K7djo/edit?usp=sharing")
@@ -217,7 +245,7 @@ def _slash_core(mgr: AccountManager, seg: str):
         return False
     hint = suggest(cmd, _SLASH_NAMES)
     extra = f"，你是不是要 /{hint}？" if hint else ""
-    note("WARN", f"未知 slash 指令：{raw}（可用 /clear /passwd /exit /help{extra}）")
+    note("WARN", f"未知 slash 指令：{raw}（可用 /clear /passwd /exit /help /logo /story /pet /set /focus /doctor{extra}）")
     return False
 
 
@@ -310,9 +338,21 @@ def run_line(mgr: AccountManager, line: str):
 
 
 def repl(mgr: AccountManager):
+    startup()
+    pet_strip.REPL_ACTIVE = True
+    if _settings.get("pet.always"):
+        pet_strip.start()
+    try:
+        _repl_loop(mgr)
+    finally:
+        pet_strip.stop()
+        pet_strip.REPL_ACTIVE = False
+
+
+def _repl_loop(mgr: AccountManager):
     while True:
         try:
-            line = _strip_control_sequences(read_line(PROMPT))
+            line = _strip_control_sequences(read_line(_prompt()))
         except (EOFError, KeyboardInterrupt):
             print()
             note("INFO", "再見。")
@@ -320,7 +360,11 @@ def repl(mgr: AccountManager):
         if not line:
             continue
         reset_sudo()
+        began, fails = time.monotonic(), fail_count()
         if run_line(mgr, line) is _EXIT:
             break
+        after_command(time.monotonic() - began, fail_count() > fails)
+        break_reminder()
+        ambient_visit()
 
 __all__ = [name for name in globals() if not name.startswith("__")]

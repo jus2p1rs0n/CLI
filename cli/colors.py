@@ -275,7 +275,17 @@ def status_line(label: str, tag: str):
     except Exception:
         print(f"{label} ... [{tag}]")
 
+_fails = [0]
+
+
+def fail_count() -> int:
+    """到目前為止印過幾則 WARN／ERR（互動模式用它判斷指令有沒有失敗）。"""
+    return _fails[0]
+
+
 def note(tag: str, msg: str):
+    if tag in ("ERR", "WARN"):
+        _fails[0] += 1
     color = TAG_COLORS.get(tag, RESET)
     try:
         print(f"{color}[{tag.center(TAG_WIDTH)}]{RESET} {msg}", flush=True)

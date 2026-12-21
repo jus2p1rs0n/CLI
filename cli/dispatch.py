@@ -17,6 +17,13 @@ from .commands.account import *
 from .commands.time_report import *
 from .commands.urls import *
 from .commands.linkkind import cmd_kind
+from .logo import show_logo
+from .story import show_story
+from .pet import run_pet
+from . import settings as _settings
+from .settings_ui import run_set
+from .focus import run_focus
+from .doctor import run_doctor
 from .security import *
 
 HELP_FLAGS = ("-h", "--help", "/help")
@@ -41,7 +48,7 @@ _ALIASES: dict[str, tuple[str, str]] = {
 # 說明查詢：cool -h /timer、cool /timer -h 都能看到對應說明
 _HELP_WORDS = {"/show": "show", "/timer": "timer", "/for": "timer", "/delay": "delay", "/at": "at", "/repeat": "repeat",
                "/clear": "clear", "/cls": "clear", "/exit": "exit", "/quit": "exit", "/q": "exit",
-               "/passwd": "passwd", "/pwd": "passwd", "/ig": "ig", "/ineedlink": "ineedlink",
+               "/passwd": "passwd", "/pwd": "passwd", "/ig": "ig", "/ineedlink": "ineedlink", "/logo": "logo", "/story": "story", "/pet": "pet", "/set": "set", "/focus": "focus", "/doctor": "doctor",
                "&&": "chain", "|": "chain", ";": "chain", "sudo": "sudo", ">": "mod", "group": "group", "()": "group"}
 # slash 指令（不帶 / 的名稱）→ 說明鍵；repl 的 /xxx -h 與 cool /xxx -h 共用
 SLASH_HELP = {k[1:]: v for k, v in _HELP_WORDS.items() if k.startswith("/")}
@@ -65,7 +72,9 @@ def help_key_for(words: list[str]) -> str:
 
 
 def suggest(word: str, candidates) -> str:
-    """打錯字的建議：先看大小寫寫反（-G → -g），再看相似度。"""
+    """打錯字的建議：先看大小寫寫反（-G → -g），再看相似度。設定 repl.typo_hint 關掉時不建議。"""
+    if not _settings.get("repl.typo_hint"):
+        return ""
     cands = list(candidates)
     for c in cands:
         if c.lower() == word.lower() and c != word:
@@ -129,6 +138,20 @@ def dispatch(mgr, words: list[str]) -> bool:
         if key:
             print(CMD_HELP[key])
             return True
+
+    if raw.lower() == "/logo" and not rest:
+        return show_logo()                  # 單行模式：cool.py /logo
+    if raw.lower() == "/story" and len(rest) <= 1 and all(a.isdigit() for a in rest):
+        return show_story(int(rest[0]) if rest else 1)
+
+    if raw.lower() == "/set":
+        return run_set(rest)
+    if raw.lower() == "/focus":
+        return run_focus(rest)
+    if raw.lower() == "/doctor":
+        return run_doctor(rest)
+    if raw.lower() == "/pet":
+        return run_pet(rest)
 
     entry = _ALIASES.get(raw)
     if entry is None:

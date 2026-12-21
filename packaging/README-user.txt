@@ -7,7 +7,7 @@ Cool Desktop (Qt / QML) - Windows 桌面工作台
 
 【需要的環境】
   - Windows 10 / 11（64 位元）
-  - Python 3.10 以上，且加入 PATH（https://www.python.org/downloads/）
+  - Python 3.10 以上（沒裝的話，啟動腳本會自動安裝）
   - 第一次執行 cool.py 時，程式會檢查並提示安裝 Playwright 與瀏覽器；
     也可以先手動執行：  pip install playwright
   - 電腦需有 Microsoft Edge 或 Google Chrome（登入與開啟課程連結用）
@@ -25,4 +25,4 @@ Cool Desktop (Qt / QML) - Windows 桌面工作台
   xterm\  內嵌終端機頁面
   assets\ 圖示字型
 
-原始碼與完整說明： https://github.com/b0933223169-coder/CLI
+原始碼與完整說明： https://github.com/jus2p1rs0n/CLI

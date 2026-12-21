@@ -29,10 +29,11 @@ function Copy-Clean($src, $dst, [string[]]$xd = @(), [string[]]$xf = @()) {
     if ($LASTEXITCODE -ge 8) { throw "robocopy 失敗：$src ($LASTEXITCODE)" }
 }
 Copy-Clean (Join-Path $root 'qml') (Join-Path $out 'qml')
-Copy-Clean (Join-Path $root 'cli') (Join-Path $out 'cli') @('cookies', 'avatars') @('accounts.json', 'urls.txt', 'link_kinds.json', 'credentials.json', 'colors.json', 'network.json', 'reports.json', 'settings.json')
+Copy-Clean (Join-Path $root 'cli') (Join-Path $out 'cli') @('cookies', 'avatars') @('accounts.json', 'urls.txt', 'link_kinds.json', 'credentials.json', 'colors.json', 'network.json', 'reports.json', 'settings.json', 'cli_settings.json', 'focus_log.json')
 Copy-Clean (Join-Path $root 'xterm') (Join-Path $out 'xterm') @() @('test.html')
 Copy-Clean (Join-Path $root 'assets') (Join-Path $out 'assets') @() @('*.full.ttf')   # *.full.ttf 是產生精簡字型的來源檔，執行時用不到
 Copy-Item (Join-Path $root 'packaging\Start Cool Desktop.bat') $out -Force
+Copy-Item (Join-Path $root 'setup.ps1') $out -Force
 Copy-Item (Join-Path $root 'packaging\README-user.txt') (Join-Path $out '使用說明.txt') -Force
 if (Test-Path (Join-Path $root 'LICENSE')) { Copy-Item (Join-Path $root 'LICENSE') $out -Force }
 if (Test-Path (Join-Path $root 'THIRD_PARTY_NOTICES.md')) { Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') $out -Force }

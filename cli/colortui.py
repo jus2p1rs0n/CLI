@@ -15,6 +15,7 @@ import os
 from ._compat import *
 from .paths import *
 from .colors import *
+from .fullscreen import fullscreen
 _cm = sys.modules[__package__ + ".colors"]
 from .colorpicker import (
     _ITEM_LABEL_ZH,
@@ -229,6 +230,7 @@ def _sample_text(value: str) -> str:
 
 
 # ---------------------------------------------------------------- 主畫面
+@fullscreen
 def run_color_tui(colors: dict, start_item: str | None = None):
     """回傳本次變更清單 [(中文名, key, 原值, 新值)]。"""
     _enable_vt()

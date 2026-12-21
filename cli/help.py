@@ -30,8 +30,25 @@ HELP_TEXT = f"""{CYAN}cool.py — coolenglish.edu.tw 終端機工具{RESET}
 
   {DIM}在任何指令後加 -h 看詳細說明（含 /clear、/exit、/timer 等 slash 指令），例：cool -g -h、/clear -h{RESET}
   {DIM}例：cool -g > /timer 1:30:00（90 分鐘後自動關閉）  cool -c > /timer 30（最多開 30 秒）{RESET}
-  {DIM}/clear 清空畫面  |  /passwd 設定密碼  |  /exit 離開程式{RESET}
+  {DIM}/clear 清空畫面  |  /passwd 設定密碼  |  /logo 動態標誌  |  /story 製作故事  |  /pet 小寵物  |  /set 設定  |  /focus 專注鐘  |  /doctor 環境檢查  |  /exit 離開程式{RESET}
 """
+
+def _tree_help() -> str:
+    """從設定樹自動產生說明，新增設定項時不會忘記更新。"""
+    from . import settings as st
+    out = []
+    for depth, n, _ in st.walk():
+        if isinstance(n, st.Node):
+            out.append(f"    {n.title}" if depth == 0 else f"      {n.title}　{n.desc}")
+        else:
+            out.append(f"        {n.key:<18} {n.label}：{n.desc}")
+    return "\n".join(out)
+
+
+def _count() -> int:
+    from . import settings as st
+    return len(st.ITEMS)
+
 
 CMD_HELP = {
     # ───────────────────────── 指令 ─────────────────────────
@@ -326,6 +343,158 @@ CMD_HELP = {
   {GREEN}cool -t > /exit{RESET}               查完時數就離開
   {GREEN}cool -g a > /delay 10:00 /timer 1:00:00 /exit{RESET}
 {YELLOW}相關{RESET}  cool -h /timer""",
+
+    "logo": f"""{CYAN}/logo{RESET}  顯示動態標誌
+{YELLOW}用法{RESET}
+  /logo [> /delay T] [> /repeat N]
+  cool /logo
+{YELLOW}說明{RESET}
+  播放 COOL 標誌動畫（約 3 秒）：字母刷出、光帶掃過、顯示版本，最後停在靜止畫面。
+{YELLOW}運作方式{RESET}
+  需要支援 24 位元色的終端機（Windows 終端機、內嵌終端機皆可）。視窗太窄時只顯示一行文字；
+  輸出被導向檔案或管線時只印靜態圖，不含控制碼。播放中按 Ctrl+C 直接跳到完整畫面。
+{YELLOW}範例{RESET}
+  {GREEN}/logo{RESET}
+  {GREEN}/logo > /repeat 3{RESET}      連播三次
+  {GREEN}/logo -h{RESET}
+{YELLOW}相關{RESET}  /clear 清空畫面｜cool -v 版本""",
+
+    "set": f"""{CYAN}/set{RESET}  CLI 設定
+{YELLOW}用法{RESET}
+  /set                    開設定畫面（上下選、左右調）
+  /set list               列出全部設定與目前的值
+  /set 鍵                 看某一項（例如 /set pet.color）
+  /set 鍵 值              直接改（例如 /set pet.color black、/set break.minutes 45）
+  /set reset [鍵]         還原一項，或全部還原
+{YELLOW}說明{RESET}
+  設定存在 cli_settings.json，改了立刻生效、下次也記得；跟桌面程式自己的設定檔是分開的。
+  畫面是一棵設定樹（目前共 {_count()} 項），每一項都接到真正的行為：
+{_tree_help()}  每項的說明、範圍與預設值，在設定畫面右側（或 /set 鍵 查詢）。
+{YELLOW}運作方式{RESET}
+  值改完就存檔；已改過的項目右邊標「已改」，r 還原該項（停在分類上則還原整個分類）。
+  帶參數的指令如 -l、-g 仍以你當次寫的修飾符為準（例如 /timer 會蓋過 go.timer）。
+  輸出被導向檔案、或視窗小於 45×14 時，/set 只印清單。環境變數 COOL_PET=0 仍可強制關掉寵物陪伴。
+{YELLOW}按鍵{RESET}
+  ↑ ↓       選擇
+  ← →       項目：調整值（開關切換／選項輪替／數字加減）；分類：收合／展開
+  空白 Enter 切換、換下一個選項，或收合／展開分類
+  r         還原此項；在分類上則還原整個分類
+  q Esc     離開　　滑鼠左鍵點一行可選取，點值的位置可切換
+{YELLOW}範例{RESET}
+  {GREEN}/set{RESET}
+  {GREEN}/set pet.color blue{RESET}
+  {GREEN}/set break.minutes 45{RESET}    每 45 分鐘提醒休息
+  {GREEN}/set startup.logo on{RESET}
+  {GREEN}/set reset{RESET}
+{YELLOW}相關{RESET}  /pet 小寵物｜/story 製作故事｜cool -c 顏色""",
+
+    "pet": f"""{CYAN}/pet{RESET}  小寵物
+{YELLOW}用法{RESET}
+  /pet                   進遊樂場，用滑鼠玩
+  /pet always            小寵物常駐在 cool> 最下面自己漫遊（記住設定，之後每次進 cool> 都在）
+  /pet always off        請牠不要再常駐
+  /pet species           列出全部品種（含樣子）：貓、狗、兔、狐狸、熊貓、企鵝、小雞、史萊姆
+  /pet species 狗        換品種（中文或英文名都可以，例如 dog）
+  /pet name              看目前的名字與這個品種的建議名字
+  /pet name 小白         自己取名字（最多 12 個字）；/pet name random 隨機取；/pet name - 改回預設
+  /pet size 中           常駐時的大小：small／medium／large／auto（小 5 列、中 7 列、大 9 列）
+  /pet grab on|off       在 cool> 輸入時，滑鼠能不能抓牠
+  /pet eat on|off        牠在上層空間會不會吃字
+  /pet on|off            開／關「指令之間偶爾跑過來」的路過動畫（off 也會同時關掉常駐）
+  /pet status            看目前開或關
+{YELLOW}說明{RESET}
+  {GREEN}八個品種{RESET}，每個都有自己的預設名字（貓 Bit、狗 Pochi、兔 Momo、狐狸 Ember、熊貓 Bamboo、企鵝 Pingu、小雞 Piyo、史萊姆 Jelly），
+  也能自己取名；名字會顯示在分隔線上。畫面是程序式畫出的高解析點陣（帶描邊與色階），不是糊成一團的色塊。
+  {GREEN}常駐模式{RESET}：在互動模式 cool> 的最下面留幾列給牠（1 列分隔線＋牠的身體），上面照常輸入、輸出、捲動。
+  牠會自己散步、發呆；你很久沒動作（/set 可調，預設 2 分鐘）就睡著，一打字就醒；
+  指令成功會開心扭動並說句話，失敗會失落；休息提醒、專注結束時也會有反應。
+  跑很久的指令（例如 -g 開著課程）期間牠也繼續走。/story、/set、/focus、-c 這類全螢幕畫面會先請牠暫停，離開後回來。
+{YELLOW}拉到上層空間{RESET}（常駐模式，在 cool> 等你輸入時）
+  用滑鼠左鍵按住牠往上拉，頭碰到分隔線時線會泛起波紋，牠被「拉出來」，之後可以：
+  拖著走     放開時依甩的速度丟出去，會落地、撞牆反彈，甩太快會頭暈
+  點一下牠   摸摸；點空地牠會走過去
+  吃字       碰到畫面上的字會一個一個吃掉（只是畫面上的效果，離開後所有字都還在）
+  回家       把牠拖回線下面、打任何一個鍵（會直接輸入到提示列）、或放著不管 90 秒
+  上層空間的背景是剛才那一屏的備份：文字照原樣，顏色用 16 色近似，所以看起來顏色可能稍有不同。
+{YELLOW}運作方式{RESET}
+  常駐模式用終端機的「捲動區域」保留最下面幾列；需要視窗至少 51×16，太小時不會啟動（已記住設定）。
+  {GREEN}滑鼠注意{RESET}：只有在 cool> 等你輸入時才接管滑鼠（指令一開始執行就還給終端機）；接管期間要選取文字請按住 Shift，
+  滾輪也暫時不能捲動紀錄。不需要抓牠的話 /pet grab off（牠照樣常駐漫遊）。桌面程式內嵌終端機（xterm）也支援。
+  輸出被導向檔案時不會出現。在 cool> 之外執行 cool.py /pet always 只是記住設定。
+  /set → 趣味 → 小寵物 可調：常駐、品種、名字、大小、滑鼠抓取、吃字、走路速度、閒置多久睡著、反應指令結果、毛色等。
+  環境變數 COOL_PET=0 可強制關掉路過動畫。
+{YELLOW}按鍵{RESET}（/pet 遊樂場）
+  q Esc    離開遊樂場
+{YELLOW}範例{RESET}
+  {GREEN}/pet always{RESET}
+  {GREEN}/pet species 企鵝{RESET}
+  {GREEN}/pet name 小白{RESET}
+{YELLOW}相關{RESET}  /set 設定｜/story 製作故事｜/focus 專注鐘""",
+
+    "focus": f"""{CYAN}/focus{RESET}  專注鐘（番茄鐘）
+{YELLOW}用法{RESET}
+  /focus                  用設定的時間開始（預設專注 25 分、休息 5 分）
+  /focus 45               這次專注 45 分鐘
+  /focus 45 10            專注 45 分鐘、休息 10 分鐘
+  /focus stats            看專注統計：最近 7 天、今天進度、連續幾天達標
+{YELLOW}說明{RESET}
+  專注一段、休息一段，輪替進行；滿 4 輪（可調）換長休息。畫面是大字倒數＋進度條，小寵物會陪你
+  （專注時坐著，休息時玩），每個階段結束響鈴。專注到一半離開，滿 1 分鐘的部分也會記下來。
+  {GREEN}這只是你自己的計時器{RESET}：不會碰 Cool English 網站，也不會幫你累積網站上的學習時數；
+  記錄存在本機 focus_log.json，只用來算「今天專注了多少、連續幾天達標」。
+{YELLOW}按鍵{RESET}
+  空白      暫停／繼續（階段結束等你時，按它開始下一段）
+  s         跳過這一段（專注到一半跳過，會把已專注的部分記下來）
+  r         這一段重來
+  q Esc     結束並記錄
+{YELLOW}設定{RESET}（/set → 學習）
+  focus.work 專注分鐘｜focus.rest 短休息｜focus.long_rest 長休息｜focus.rounds 幾輪一次長休息
+  focus.auto_next 自動接下一階段｜focus.bell 階段結束響鈴｜focus.pet 畫面顯示小寵物
+  study.day_goal 每日專注目標（分鐘；0＝不設）
+{YELLOW}範例{RESET}
+  {GREEN}/focus{RESET}
+  {GREEN}/focus 50 10{RESET}
+  {GREEN}/focus stats{RESET}
+{YELLOW}相關{RESET}  /set 設定｜/pet 小寵物｜cool -t 學習時數""",
+
+    "doctor": f"""{CYAN}/doctor{RESET}  環境檢查
+{YELLOW}用法{RESET}
+  /doctor           檢查這台電腦的環境
+  /doctor --net     另外對 Cool English 網站發一次 GET，看連不連得上、多快
+{YELLOW}說明{RESET}
+  只讀取、不修改任何東西。檢查項目：cool 與 Python 版本、視窗大小、24 位元色彩、輸出編碼、虛擬終端機、
+  Playwright 與瀏覽器、每個帳號的 Cookie 是否存在與多久以前登入、CLI 設定檔是否正常、資料夾可否寫入、
+  已儲存的連結組、年級課程清單。有問題的項目下面會寫「怎麼修」。
+  有「需要處理」的項目時，結尾會寫出幾項；沒有就是都正常（提醒不影響使用）。
+{YELLOW}範例{RESET}
+  {GREEN}/doctor{RESET}
+  {GREEN}/doctor --net{RESET}
+{YELLOW}相關{RESET}  /set 設定｜cool -a 帳號狀態""",
+
+    "story": f"""{CYAN}/story{RESET}  製作故事：這個專案是怎麼做出來的
+{YELLOW}用法{RESET}
+  /story [章節 1～32]
+  cool /story
+{YELLOW}說明{RESET}
+  用字元、點陣和色塊動畫播放 32 章，分成：為什麼做（學習優先）、製作過程、技術、指令、
+  學習方法與單字卡、誠實使用與隱私、除錯事件、未來構想。右下角有貓頭鷹老師給學習提示。
+  預設自動播放，停在最後一章。
+{YELLOW}按鍵{RESET}
+  ← →       上一章／下一章（改成手動翻頁）
+  空白      暫停／繼續；手動模式時按一下回到自動
+  a         回到自動播放
+  m         開目錄（↑↓←→ 選章節，Enter 前往）
+  c         叫小寵物來／請牠走（可用滑鼠抓牠，見 /pet -h）
+  r         重播這一章
+  1         從頭開始
+  q Esc     離開（原本的畫面會還原）
+{YELLOW}運作方式{RESET}
+  版面依終端機大小調整：寬 105 欄以上說明放右邊，否則放下面；放不下的說明自動分頁。拉動視窗會即時重排。
+  視窗小於 51×18 或輸出被導向檔案時改印文字版。圖表、指令輸出與連結是示意內容，不含任何帳號或紀錄。
+{YELLOW}範例{RESET}
+  {GREEN}/story{RESET}
+  {GREEN}/story 29{RESET}    從「除錯事件簿」開始
+{YELLOW}相關{RESET}  /logo 動態標誌｜cool -h""",
 
     "ig": f"""{CYAN}/IG{RESET}  製作者 IG
 {YELLOW}用法{RESET}
