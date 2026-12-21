@@ -2,7 +2,7 @@ Cool Desktop (Qt / QML) - Windows 桌面工作台
 =============================================
 
 【使用方式】
-  1. 雙擊「Start Cool Desktop.bat」（或直接執行 app\coolqml.exe）。
+  1. 雙擊「setup-app.bat」開桌面程式；只用命令列就雙擊「setup-cli.bat」。兩者都會自動把環境裝好。
   2. 第一次使用請到「帳號」頁新增帳號；內嵌終端機（左下角按鈕）可直接使用 cool.py。
 
 【需要的環境】

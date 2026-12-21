@@ -1,5 +1,8 @@
 # ── 建置產物 ──
 dist/
+# setup-app.bat 下載下來的桌面程式
+/app/
+/desktop/
 build/
 build-main/
 release/

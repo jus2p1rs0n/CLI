@@ -12,3 +12,4 @@ assets/** linguist-vendored
 *.dll binary
 *.exe binary
 *.ttf binary
+*.cmd text eol=crlf

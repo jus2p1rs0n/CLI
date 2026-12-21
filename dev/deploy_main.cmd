@@ -1,8 +1,8 @@
 @echo off
 call "C:\VSBT\VC\Auxiliary\Build\vcvars64.bat"
 set PATH=C:\Qt\6.9.3\msvc2022_64\bin;%PATH%
-cd /d "%~dp0"
-C:\Qt\6.9.3\msvc2022_64\bin\windeployqt.exe --no-translations --qmldir "%~dp0qml" build-main\coolqml.exe
+cd /d "%~dp0.."
+C:\Qt\6.9.3\msvc2022_64\bin\windeployqt.exe --no-translations --qmldir "%~dp0..\qml" build-main\coolqml.exe
 echo --- ensure WebEngine resources ---
 if not exist build-main\resources mkdir build-main\resources
 copy /Y "C:\Qt\6.9.3\msvc2022_64\resources\qtwebengine_resources.pak" build-main\resources\ >nul

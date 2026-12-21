@@ -1,7 +1,7 @@
 @echo off
 call "C:\VSBT\VC\Auxiliary\Build\vcvars64.bat" >nul
 set PATH=C:\Users\jusaper\AppData\Local\Programs\Python\Python312\Scripts;C:\Qt\6.9.3\msvc2022_64\bin;%PATH%
-cd /d "%~dp0"
+cd /d "%~dp0.."
 if not exist build-main mkdir build-main
 cd build-main
 cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="C:/Qt/6.9.3/msvc2022_64" > cmake.log 2>&1

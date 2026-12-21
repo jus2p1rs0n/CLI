@@ -11,7 +11,7 @@ $build = Join-Path $root 'build-main'
 $name = 'Cool-Desktop-win64'
 $out = Join-Path $root "dist\$name"
 $app = Join-Path $out 'app'
-if (-not (Test-Path (Join-Path $build 'coolqml.exe'))) { throw "找不到 build-main\coolqml.exe，請先執行 rebuild.bat 與 deploy_main.bat" }
+if (-not (Test-Path (Join-Path $build 'coolqml.exe'))) { throw "找不到 build-main\coolqml.exe，請先執行 dev\rebuild.cmd 與 dev\deploy_main.cmd" }
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force $app | Out-Null
 
@@ -32,8 +32,7 @@ Copy-Clean (Join-Path $root 'qml') (Join-Path $out 'qml')
 Copy-Clean (Join-Path $root 'cli') (Join-Path $out 'cli') @('cookies', 'avatars') @('accounts.json', 'urls.txt', 'link_kinds.json', 'credentials.json', 'colors.json', 'network.json', 'reports.json', 'settings.json', 'cli_settings.json', 'focus_log.json')
 Copy-Clean (Join-Path $root 'xterm') (Join-Path $out 'xterm') @() @('test.html')
 Copy-Clean (Join-Path $root 'assets') (Join-Path $out 'assets') @() @('*.full.ttf')   # *.full.ttf 是產生精簡字型的來源檔，執行時用不到
-Copy-Item (Join-Path $root 'packaging\Start Cool Desktop.bat') $out -Force
-Copy-Item (Join-Path $root 'setup.ps1') $out -Force
+foreach ($f in 'setup-app.bat', 'setup-cli.bat', 'setup.ps1') { Copy-Item (Join-Path $root $f) $out -Force }
 Copy-Item (Join-Path $root 'packaging\README-user.txt') (Join-Path $out '使用說明.txt') -Force
 if (Test-Path (Join-Path $root 'LICENSE')) { Copy-Item (Join-Path $root 'LICENSE') $out -Force }
 if (Test-Path (Join-Path $root 'THIRD_PARTY_NOTICES.md')) { Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') $out -Force }

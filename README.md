@@ -5,11 +5,16 @@
 
 ## 下載（免編譯）
 
-到 **[Releases](https://github.com/jus2p1rs0n/CLI/releases/latest)** 下載 `Cool-Desktop-win64-v1.0.0.zip`，解壓縮後雙擊 `Start Cool Desktop.bat`。
-需要 Windows 10/11、Microsoft Edge 或 Chrome。Python 3.10+ 沒裝也沒關係，啟動腳本會幫你安裝。
-（v1.0.0 的 zip 還是舊的啟動檔，不會自動安裝 Python；請先自行安裝，或改用下面的原始碼方式。）
+下載原始碼（Code → Download ZIP），解壓縮後雙擊其中一個：
 
-**下載原始碼（Code → Download ZIP）的用法：** 解壓縮後雙擊 `setup.bat`。它會檢查並安裝 Python 與套件，然後開啟命令列版 `cool.py`。舊的 Python + Electron 版另存在 `legacy-python-electron` 發行版。
+| 檔案 | 做什麼 |
+| --- | --- |
+| `setup-cli.bat` | 命令列版：沒有 Python 就安裝、裝套件、檢查瀏覽器，然後開啟 `cool.py` |
+| `setup-app.bat` | 桌面版：上面的環境，再從 Releases 下載桌面程式到 `desktop\`、補裝 VC++ 執行階段，然後開啟 |
+
+需要 Windows 10/11、Microsoft Edge 或 Chrome。
+桌面版下載的是最新的[發行版](https://github.com/jus2p1rs0n/CLI/releases/latest)；目前的 v1.0.0 不含最新功能。
+舊的 Python + Electron 版另存在 `legacy-python-electron` 發行版。
 
 ---
 
@@ -55,12 +60,12 @@ Windows 桌面工作台，用來管理 [coolenglish.edu.tw](https://coolenglish.
 需要 Qt 6.9.3（MSVC 2022 64 位元）、Visual Studio Build Tools、Ninja、Python 3。`cool.py` 的依賴：`pip install -r cli/requirements.txt`。
 
 ```bat
-rebuild.bat          :: CMake + Ninja 建置到 build-main\
-deploy_main.bat      :: windeployqt，並複製 WebEngine 資源與 conpty
+dev\rebuild.cmd      :: CMake + Ninja 建置到 build-main\
+dev\deploy_main.cmd  :: windeployqt，並複製 WebEngine 資源與 conpty
 build-main\coolqml.exe
 ```
 
-`rebuild.bat` 內的 Qt 與 VS 路徑（`C:\Qt\6.9.3\...`、`C:\VSBT\...`）是寫死的，換機器要自行修改。
+`dev\rebuild.cmd` 內的 Qt 與 VS 路徑（`C:\Qt\6.9.3\...`、`C:\VSBT\...`）是寫死的，換機器要自行修改。
 QML 與 `cli/` 是從磁碟載入，改了不必重新編譯。
 
 ## cool.py（`cli/`）
@@ -116,7 +121,7 @@ cool -t && (cool -c | cool -a)                      && | ; 串接與括號分組
 | --- | --- |
 | `core.cpp`、`slots_part1~4.cpp`、`helper_add.cpp`、`gen_*.py`、`assemble.py` | 早期把後端拆成片段再組裝的實驗 |
 | `pty_bridge.*`、`term_buffer.*`、`wv_host.cpp`、`we_host.cpp`、`*_test.pro`、`webview_test.qml`、`wv_grab.py` | 舊的終端機與 WebView 實驗（已由 `qml_pty_bridge.*` 取代） |
-| `build.bat`、`build_cmake.bat`、`build_msvc.bat`、`build_main.bat`、`coolqml.pro`、`deploy_we.bat` | 舊的建置腳本（現行用 `rebuild.bat`、`deploy_main.bat`） |
+| `coolqml.pro` | 舊的 qmake 專案檔（現行用 `dev\rebuild.cmd`、`dev\deploy_main.cmd`） |
 | `final_*.py`、`real_screen.py`、`scan_api.py`、`test_multiterm.py`、`migrate.ps1`、`check_cookie.py`、`fetch_report.py`、`dragtest.ps1` | 一次性的驗證與測試腳本 |
 
 ## 授權與第三方元件

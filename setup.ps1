@@ -1,6 +1,8 @@
-﻿# Cool 一鍵安裝並啟動：檢查 Python → 沒有就安裝 → 裝 Python 套件 → 檢查瀏覽器 → 開啟程式。
-# 由 setup.bat（原始碼下載）或 Start Cool Desktop.bat（發行版）呼叫。-DryRun：只檢查、列出會做的事，不安裝不啟動。
-param([switch]$DryRun)
+﻿# Cool 一鍵安裝並啟動。兩個入口：
+#   setup-cli.bat → -Mode cli：Python（沒有就安裝）→ Python 套件 → 瀏覽器 → 開啟命令列版 cool.py
+#   setup-app.bat → -Mode app：同上的環境，再補齊桌面程式（沒有 exe 就從 GitHub 下載、缺 VC++ 執行階段就安裝）→ 開啟 coolqml.exe
+# -DryRun：只檢查、列出會做的事，不安裝、不下載、不啟動。
+param([ValidateSet('cli', 'app')][string]$Mode = 'cli', [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
@@ -26,6 +28,45 @@ function Find-Python {
         } catch { $ErrorActionPreference = 'Stop' }
     }
     return $null
+}
+
+# 原始碼下載沒有 exe：抓最新發行版的 zip，整包放到 desktop\。
+# exe 一定要配同一版的 qml；拿舊 exe 配這份較新的原始碼會一開就閃退。
+function Get-DesktopApp {
+    $zip = $env:COOL_SETUP_APP_ZIP                             # 測試用：改用本機的發行 zip
+    $tmp = Join-Path $env:TEMP ('cool-app-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force $tmp | Out-Null
+    try {
+        if (-not $zip) {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $ProgressPreference = 'SilentlyContinue'
+            $rel = Invoke-RestMethod 'https://api.github.com/repos/jus2p1rs0n/CLI/releases/latest' -Headers @{ 'User-Agent' = 'cool-setup' }
+            $asset = $rel.assets | Where-Object { $_.name -like 'Cool-Desktop-win64-*.zip' } | Select-Object -First 1
+            if (-not $asset) { throw '最新發行版裡沒有桌面程式的 zip。' }
+            Say "下載桌面程式 $($asset.name)（約 $([math]::Round($asset.size / 1MB)) MB），請稍候…" Cyan
+            $zip = Join-Path $tmp $asset.name
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing
+            if ($asset.digest -like 'sha256:*' -and (Get-FileHash $zip -Algorithm SHA256).Hash -ne $asset.digest.Substring(7)) { throw '下載的檔案雜湊值不符，請再執行一次。' }
+        }
+        Say '解壓縮中…' Cyan
+        Add-Type -AssemblyName System.IO.Compression.FileSystem      # 不用 Expand-Archive：從 PowerShell 7 呼叫時會載到不相容的模組
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, (Join-Path $tmp 'x'))
+        $exe = Get-ChildItem (Join-Path $tmp 'x') -Recurse -Filter coolqml.exe | Select-Object -First 1
+        if (-not $exe) { throw 'zip 裡找不到 coolqml.exe。' }
+        Move-Item $exe.Directory.Parent.FullName (Join-Path $root 'desktop')
+    } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# exe 需要 Microsoft Visual C++ 執行階段（14.3x 以上）
+function Install-VcRuntime($appDir) {
+    $k = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' -ErrorAction SilentlyContinue
+    if ($k -and $k.Installed -eq 1 -and $k.Major -ge 14 -and $k.Minor -ge 30 -and -not $env:COOL_SETUP_SIMULATE_NO_VC) { Say 'VC++ 執行階段：已安裝' Green; return }
+    $redist = Join-Path $appDir 'vc_redist.x64.exe'
+    if ($DryRun) { Say "[DryRun] 會安裝 VC++ 執行階段：$redist" Yellow; return }
+    if (-not (Test-Path $redist)) { Say '缺少 VC++ 執行階段，請到 https://aka.ms/vs/17/release/vc_redist.x64.exe 安裝。' Yellow; return }
+    Say '安裝 VC++ 執行階段（Windows 會跳出確認視窗，請按「是」）…' Cyan
+    $p = Start-Process $redist -ArgumentList '/install', '/passive', '/norestart' -Verb RunAs -Wait -PassThru
+    if ($p.ExitCode -notin 0, 1638, 3010) { throw "VC++ 執行階段安裝失敗（代碼 $($p.ExitCode)）。" }
 }
 
 function Install-Python {
@@ -83,18 +124,24 @@ try {
     if ($browsers | Where-Object { Test-Path $_ }) { Say '瀏覽器：已安裝（Edge 或 Chrome）' Green }
     else { Say '找不到 Edge 或 Chrome，登入功能需要其中一個：https://www.google.com/chrome/' Yellow }
 
-    $app = @((Join-Path $root 'app\coolqml.exe'), (Join-Path $root 'build-main\coolqml.exe')) | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if ($DryRun) { Say "[DryRun] 會開啟：$(if ($app) { $app } else { 'cli\cool.py（命令列版）' })" Yellow; exit 0 }
-    if ($app) {
-        Say '開啟 Cool Desktop…' Cyan
-        Start-Process $app -WorkingDirectory (Split-Path $app)
-        Start-Sleep 2
-    } else {
-        Say '這份是原始碼，沒有桌面程式的執行檔。先開命令列版；要桌面版請到' Yellow
-        Say 'https://github.com/jus2p1rs0n/CLI/releases/latest 下載 zip。' Yellow
+    if ($Mode -eq 'cli') {
+        if ($DryRun) { Say '[DryRun] 會開啟：cli\cool.py（命令列版）' Yellow; exit 0 }
         Set-Location (Join-Path $root 'cli')
         & $py cool.py
+        exit 0
     }
+
+    $find = { @((Join-Path $root 'app\coolqml.exe'), (Join-Path $root 'build-main\coolqml.exe'), (Join-Path $root 'desktop\app\coolqml.exe')) | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+    $app = & $find
+    if (-not $app) {
+        if ($DryRun) { Say '[DryRun] 會從 GitHub Releases 下載桌面程式到 desktop\' Yellow }
+        else { Get-DesktopApp; $app = & $find }
+    }
+    Install-VcRuntime $(if ($app) { Split-Path $app } else { Join-Path $root 'desktop\app' })
+    if ($DryRun) { Say "[DryRun] 會開啟：$(if ($app) { $app } else { 'desktop\app\coolqml.exe' })" Yellow; exit 0 }
+    Say '開啟 Cool Desktop…' Cyan
+    Start-Process $app -WorkingDirectory (Split-Path $app)
+    Start-Sleep 2
 } catch {
     Say "失敗：$($_.Exception.Message)" Red
     exit 1
