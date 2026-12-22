@@ -2,6 +2,7 @@
 from __future__ import annotations
 import re
 
+from . import lightmode
 from .story_canvas import Canvas, fg, bg
 from .story_scenes import grad
 from .logo import ART, _color
@@ -33,6 +34,7 @@ def badge(c: Canvas, x: int, y: int, t: float) -> int:
 
 def highlight(c: Canvas, top: int, bottom: int) -> None:
     """把 top～bottom 列裡的 cool / cool.py / Cool / COOL 改成金色粗體（coolenglish 之類的不算）。"""
+    gold = lightmode.ink_style(GOLD) if lightmode.light() else GOLD
     for y in range(max(0, top), min(c.h, bottom)):
         row = c.cells[y]
         cols = [i for i, (ch, _) in enumerate(row) if ch]           # 寬字元的後半格是空字串
@@ -41,4 +43,4 @@ def highlight(c: Canvas, top: int, bottom: int) -> None:
             for k in range(m.start(), m.end()):
                 ch, style = row[cols[k]]
                 if "[48;" not in style:                              # 反白選取中的保持原樣
-                    row[cols[k]] = (ch, GOLD)
+                    row[cols[k]] = (ch, gold)

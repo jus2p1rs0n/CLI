@@ -1,5 +1,10 @@
 // coolqml-rs — 桌面 host：純 C++ + Qt QML/WebEngine，完全不載入 Python 作為 UI。
 // 載入 coolqml-rs 自己的 qml/Main.qml；終端用 xterm.js + QWebEngineView。
+#include "deskpet.h"
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QWindow>
+#include <memory>
 #include "window_host.h"
 #include <QProcess>
 #include <QQuickItem>
@@ -119,6 +124,15 @@ int main(int argc, char *argv[])
     if (!qEnvironmentVariable("COOL_QML_LOG").isEmpty())
         qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &msg) { logf("MSG: " + msg); });
     logf("MAIN enter");
+    // 只開一份：已經在跑（可能收在系統匣）就把它叫出來。名稱依資料夾區分，測試不會打到正式的那一份
+    QLocalServer instance;
+    if (qEnvironmentVariableIsEmpty("COOL_PROBE") && qEnvironmentVariableIsEmpty("COOL_SHOT") && qEnvironmentVariableIsEmpty("COOL_AUTOTEST")) {
+        const QString name = QStringLiteral("coolqml-%1").arg(qHash(qEnvironmentVariable("USERNAME") + qEnvironmentVariable("COOL_DATA_DIR")));
+        QLocalSocket other;
+        other.connectToServer(name);
+        if (other.waitForConnected(300)) return 0;
+        instance.listen(name);
+    }
     if (!qEnvironmentVariable("COOL_STALL_LOG").isEmpty()) {
         auto *heartbeat = new QTimer(&app);
         auto *last = new QElapsedTimer; last->start();
@@ -325,6 +339,21 @@ int main(int argc, char *argv[])
     logf("rootObjects=" + QString::number(engine.rootObjects().size()));
     if (engine.rootObjects().isEmpty()) {
         return -1;
+    }
+    // 桌面寵物與系統匣（截圖／自動測試模式不建立，除非 COOL_PET 指定）
+    std::unique_ptr<DeskPet> pet;
+    const bool testing = !qEnvironmentVariable("COOL_SHOT").isEmpty() || !qEnvironmentVariable("COOL_AUTOTEST").isEmpty();
+    if (!testing || !qEnvironmentVariable("COOL_PET").isEmpty()) {
+        QObject *root = engine.rootObjects().first();
+        pet = std::make_unique<DeskPet>(backend, root, rootDirPath());
+        QObject::connect(root, SIGNAL(hiddenToTray()), pet.get(), SLOT(onHiddenToTray()));
+        QObject::connect(root, SIGNAL(wantsAttention()), pet.get(), SLOT(onWantsAttention()));
+        QObject::connect(&instance, &QLocalServer::newConnection, pet.get(), [&instance, p = pet.get()] {
+            while (QLocalSocket *s = instance.nextPendingConnection()) s->deleteLater();
+            p->showMainWindow();
+        });
+        if (app.arguments().contains(QStringLiteral("--tray")) && backend->trayAvailable())     // 開機自動啟動：只待在系統匣
+            if (auto *w = qobject_cast<QWindow *>(root)) w->hide();
     }
     // 內建截圖模式：載入完成後抓窗口存圖
     if (!qEnvironmentVariable("COOL_SHOT").isEmpty()) {

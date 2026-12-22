@@ -282,7 +282,7 @@ Column {
             Column {
                 anchors.verticalCenter: parent.verticalCenter; spacing: 2
                 Text { text: "cool · 學習工作台"; color: M3.c.onSurface; font.pixelSize: M3.tBody; font.weight: Font.Medium }
-                Text { text: "PySide6 + Qt Quick · Material 3 · 版本 0.4.0"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
+                Text { text: "C++ + Qt Quick · Material 3 · 版本 1.1.0"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
             }
         }
         Text {

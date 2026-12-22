@@ -116,6 +116,7 @@ public:
     QVariantList terminalProfiles() const;
     QVariantList terminalHistory() const;
     QString coolScript() const;
+    QString pythonForCli() const { return consolePython(); }   // 寵物的迷你終端機用
     QString dataDir() const;
     QString exportDir() const;
     QString homeDir() const;

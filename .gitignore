@@ -61,6 +61,7 @@ cli/.cool_passwd
 cli/link_kinds.json
 cli/cli_settings.json
 cli/focus_log.json
+cli/.story_seen
 cli/reports.json
 
 # ── qmake 產生的檔案 ──

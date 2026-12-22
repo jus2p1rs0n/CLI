@@ -22,8 +22,8 @@ Column {
             SectionTitle {
                 width: parent.width
                 eyebrow: "THEME LIBRARY"
-                title: "24 組主題"
-                desc: "與桌面版相同的 24 組高辨識主題；套用時同步更新介面與終端配色"
+                title: "25 組主題"
+                desc: "與桌面版相同的 25 組高辨識主題；套用時同步更新介面與終端配色"
                 Btn {
                     text: Backend.dark ? "暗色" : "亮色"
                     icon: Backend.dark ? "dark_mode" : "light_mode"

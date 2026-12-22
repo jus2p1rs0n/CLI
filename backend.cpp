@@ -2,6 +2,7 @@
 #include "color_engine.h"
 #include "paths.h"
 #include "native.h"
+#include <QSystemTrayIcon>
 #include <memory>
 #include <QDirIterator>
 #include <QSet>
@@ -154,15 +155,15 @@ Backend::Backend(QObject *parent) : QObject(parent)
 
 void Backend::applyDefaults() {
     auto def = [this](const char *k, const QVariant &v) { if (!m_settings.contains(QString::fromLatin1(k))) m_settings[QString::fromLatin1(k)] = v; };
-    def("seed", "#00e6c3"); def("variant", "tonalSpot"); def("dark", true); def("contrast", 0.0);
-    def("themeId", "neon");
+    def("seed", "#9a6b3f"); def("variant", "tonalSpot"); def("dark", false); def("contrast", 0.0);
+    def("themeId", "ivory");
     def("defaultLoginMode", "headless"); def("launchTimer", ""); def("launchDelay", ""); def("networkMode", "keep"); def("retention", 1440);
     def("captureRaw", false); def("confirmDestructive", true); def("reportIncludeVideo", true);
-    def("terminalCursor", "#52ffe1"); def("terminalText", "#ddfff8"); def("terminalBg", "#06231f");
+    def("terminalCursor", "#9a6b3f"); def("terminalText", "#2f2a22"); def("terminalBg", "#faf6ec");
     def("systemProxy", true); def("sidebarMode", "click"); def("fontSize", 14); def("terminalFontSize", 13);
     def("invertText", false); def("restoreSession", true); def("reportAutoRefresh", false); def("reportInterval", 60); def("uiScale", 100); def("startPage", 0); def("terminalDock", "bottom"); def("reportThreshold", 720); def("showThreshold", true); def("showPractice", true);
     def("showStatusBar", true); def("showNavLabels", true); def("exportFormat", "csv"); def("reportSort", "oldest"); def("reportFlash", "#ffb300"); def("kindAuto", false); def("kindAudience", "技高"); def("kindDeep", 0); def("kindNoRecordCat", "無紀錄");
-    def("lockMinutes", 10); def("autoLock", false); def("trayOnClose", false); def("terminalFont", "Cascadia Mono");
+    def("lockMinutes", 10); def("autoLock", false); def("closeToTray", true); def("petEnabled", true); def("petReminders", true); def("petSize", "medium"); def("petDashStyle", "body"); def("petName", ""); def("petDashAnim", true); def("terminalFont", "Cascadia Mono");
     def("settingsOrder", QVariantList{ "appearance", "terminal", "workspace", "reports", "cli", "network", "privacy" });
     if (!m_settings.contains("cliColors")) {
         QVariantMap cc{ { "title", "MAGENTA" }, { "titleText", "WHITE" }, { "header", "CYAN" }, { "current", "REVERSE" },
@@ -380,10 +381,11 @@ void Backend::buildPresets() {
     const char *seedArr[] = {"#ff583d","#6750a4","#00639b","#3f6212","#9c4146","#7d5260","#415f91","#006a6a"};
     for (auto &s : seedArr) seeds.append(QString::fromLatin1(s));
     m_seeds = seeds;
-    // themes：24 組（與桌面版 colorThemes.ts 相同）
+    // themes：25 組（米白 ＋ 與桌面版 colorThemes.ts 相同的 24 組）
     QVariantList themes;
     struct TP { const char *id, *name, *group; bool dark; const char *bg, *surface, *accent, *text, *tCursor, *tText, *tBg; };
     static const TP tp[] = {
+        {u8"ivory",u8"米白暖紙",u8"暖色",false,"#f5f0e6","#fffcf5","#9a6b3f","#2f2a22","#9a6b3f","#2f2a22","#faf6ec"},
         {u8"ember",u8"熔岩赤焰",u8"暖色",true,"#24100f","#51231b","#ff583d","#fff0e8","#ff795b","#ffe5dc","#2b100e"},
         {u8"terracotta",u8"陶土夕陽",u8"暖色",false,"#f2d0c2","#fbe8df","#b74421","#37170d","#ff906b","#fff0e8","#32150f"},
         {u8"honey",u8"金箔蜂蜜",u8"暖色",true,"#241d0b","#51400f","#ffc928","#fff7d6","#ffdc58","#fff3c4","#241b08"},
@@ -607,7 +609,7 @@ QString Backend::cacheSize() const { return QStringLiteral("-"); }
 QString Backend::defaultTerminal() const { return m_settings.value("defaultTerminal","powershell").toString(); }
 QString Backend::defaultTerminalProfile() const { return defaultTerminal(); }
 QString Backend::loginMode() const { return m_settings.value("defaultLoginMode","headless").toString(); }
-bool Backend::trayAvailable() const { return true; }
+bool Backend::trayAvailable() const { return QSystemTrayIcon::isSystemTrayAvailable(); }
 QString Backend::encryptionStatus() const { return QStringLiteral("Windows DPAPI 已啟用"); }
 QString Backend::reportUpdated() const { return m_reportUpdated; }
 QString Backend::reportSource() const { return m_reportSource; }

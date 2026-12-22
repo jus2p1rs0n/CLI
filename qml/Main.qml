@@ -33,6 +33,7 @@ Window {
     // 內嵌終端：抽屜打開時若還沒有任何分頁，直接在裡面開一個真正的 shell（並自動執行 cool.py）
     onTermOpenChanged: if (termOpen && Backend.terminalCount === 0) Backend.startTerminal(Backend.defaultTerminal)
     Component.onCompleted: {
+        if (Backend.settings.tourSeen !== true) tour.open()          // 第一次使用：自動打開使用導覽
         page = initialPage()
         if (termOpen && Backend.terminalCount === 0) Backend.startTerminal(Backend.defaultTerminal)
     }
@@ -73,11 +74,21 @@ Window {
 
     onClosing: function (close) {
         Backend.saveWindowGeometry(width, height, x, y)
-        if (Backend.settings.trayOnClose === true && Backend.trayAvailable) {
+        if (Backend.settings.closeToTray !== false && Backend.trayAvailable) {
             close.accepted = false
             win.hide()
+            win.hiddenToTray()
         }
     }
+    signal hiddenToTray()
+    signal wantsAttention()          // 視窗收著，但有東西非看不可（例如開出瀏覽器）
+
+    // 從寵物或系統匣叫出完整視窗
+    function showFull() {
+        if (visibility === Window.Minimized) showNormal()
+        show(); raise(); requestActivate()
+    }
+    function openTour() { tour.open() }
 
     // 閒置自動鎖定
     property bool locked: false
@@ -120,6 +131,7 @@ Window {
     function toastWith(t, icon) { toastIcon = icon; toast(t) }
 
     FontLoader { source: "../assets/fonts/MaterialSymbolsRounded.ttf" }
+    Shortcut { sequence: "F1"; enabled: !win.locked; onActivated: tour.open() }
     Shortcut { sequence: "Ctrl+K"; onActivated: win.launcherOpen = !win.launcherOpen }
     Shortcut { sequence: "Ctrl+`"; onActivated: win.termOpen = !win.termOpen }
     Shortcut { sequence: "Escape"; enabled: win.launcherOpen; onActivated: { win.launcherOpen = false } }
@@ -300,6 +312,10 @@ Window {
                     StateLayer { anchors.fill: parent; radius: 21; onClicked: win.launcherOpen = true }
                 }
 
+                IconBtn {
+                    icon: "help"; tip: "使用導覽（F1）"; size: 42
+                    onClicked: tour.open()
+                }
                 IconBtn {
                     icon: "refresh"; tip: "重新讀取 accounts.json"; size: 42
                     onClicked: Backend.refresh()
@@ -535,8 +551,14 @@ Window {
             y: stage.y + 76
             width: stage.width - 32
             height: stage.height - 76 - 12 - (win.termOpen && !win.termSide ? drawer.height + 8 : 0)
-            active: win.page === browserPage && !win.launcherOpen && !win.locked
-            onCountChanged: if (count > 0) { win.go(browserPage); win.toast("瀏覽器已嵌入「瀏覽器」頁面") }
+            active: win.page === browserPage && !win.launcherOpen && !win.locked && !tour.shown
+            property int lastCount: 0
+            onCountChanged: {
+                const added = count > lastCount
+                lastCount = count
+                if (count > 0) { win.go(browserPage); win.toast("瀏覽器已嵌入「瀏覽器」頁面") }
+                if (added && !win.visible) win.wantsAttention()
+            }
         }
 
         // 終端抽屜
@@ -616,6 +638,15 @@ Window {
     }
 
     // ───────── 自動鎖定遮罩 ─────────
+    // 使用導覽（蓋住整個視窗，但在鎖定畫面之下）
+    Tour {
+        id: tour
+        anchors.fill: parent
+        z: 200
+        onFinished: Backend.updateSetting("tourSeen", true)
+        onGoPage: function (p) { win.go(p) }
+    }
+
     Rectangle {
         anchors.fill: parent
         z: 300

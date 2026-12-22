@@ -2,6 +2,8 @@
 from __future__ import annotations
 import unicodedata
 
+from . import lightmode
+
 R = "\033[0m"
 
 
@@ -66,9 +68,11 @@ class Canvas:
         self.w, self.h = w, h
         self.cells = [[(" ", "")] * w for _ in range(h)]
 
-    def put(self, x: int, y: int, text: str, style: str = "") -> None:
+    def put(self, x: int, y: int, text: str, style: str = "", ink: bool = True) -> None:
         if not 0 <= y < self.h:
             return
+        if ink and style and lightmode.light():
+            style = lightmode.ink_style(style)
         row = self.cells[y]
         for c in text:
             cw = ch_width(c)
@@ -114,9 +118,9 @@ class Canvas:
                 if pa and pb:
                     self.put(x + i, y + j // 2, "▀", fg(*pa) + bg(*pb))
                 elif pa:
-                    self.put(x + i, y + j // 2, "▀", fg(*pa))
+                    self.put(x + i, y + j // 2, "▀", fg(*pa), ink=False)
                 elif pb:
-                    self.put(x + i, y + j // 2, "▄", fg(*pb))
+                    self.put(x + i, y + j // 2, "▄", fg(*pb), ink=False)
 
     def braille(self, x: int, y: int, cols: int, rows: int, points, style: str = "") -> None:
         """points：點座標 (px, py)，畫布解析度是 cols*2 × rows*4。"""

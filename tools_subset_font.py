@@ -13,7 +13,7 @@ if not os.path.exists(src):
 font = TTFont(src, lazy=True)
 glyphs = set(font.getGlyphOrder())
 tokens = set()
-for path in glob.glob(os.path.join(root, 'qml', '**', '*.qml'), recursive=True) + glob.glob(os.path.join(root, '*.cpp')) + glob.glob(os.path.join(root, '*.inc')):
+for path in glob.glob(os.path.join(root, 'qml', '**', '*.qml'), recursive=True) + glob.glob(os.path.join(root, '*.cpp')) + glob.glob(os.path.join(root, '*.inc')) + glob.glob(os.path.join(root, 'qml', '**', '*.js'), recursive=True):
     text = open(path, encoding='utf-8', errors='ignore').read()
     tokens.update(re.findall(r'"([a-z][a-z0-9_]*)"', text))
 icons = sorted(t for t in tokens if t in glyphs)

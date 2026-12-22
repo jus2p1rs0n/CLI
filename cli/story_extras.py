@@ -4,14 +4,15 @@ import random
 
 from .story_canvas import Canvas, width, wrap, fg, bg, CY, GR, YE, MG, WH, GY, DK
 from . import story_learning as L
+from . import story_features as F
 from .story_scenes import CHAPTERS as BASE
 
 _B = {c[0]: c for c in BASE}
 # 學習的理由放前面，製作過程在中段，學習方法與誠實使用收尾
 ORDER = [
-    _B["開場"], L.WHY, _B["起點"], L.STEPS, L.SKILL, L.LEVEL, L.DAYC,
+    _B["開場"], F.FIRST, L.WHY, _B["起點"], L.STEPS, L.SKILL, L.LEVEL, L.DAYC,
     _B["一路走來"], _B["重寫"], _B["架構"], _B["檔案地圖"], _B["登入"], _B["加密"], L.PRIVACY,
-    _B["指令"], _B["修飾符"], L.DICT, _B["桌面介面"], _B["色彩"], _B["內嵌終端機"],
+    _B["指令"], _B["修飾符"], L.DICT, F.SETTINGS, F.FOCUS, F.PETFUN, F.SETUP, _B["桌面介面"], _B["色彩"], _B["內嵌終端機"],
     _B["時數報表"], L.GOAL, L.GROW, _B["連結類型"], L.CURVE, L.METHOD, L.CARD, L.HONEST,
     _B["除錯事件簿"], _B["數字"], L.FUTURE, _B["尾聲"],
 ]

@@ -12,21 +12,21 @@ from .colors import *
 HELP_TEXT = f"""{CYAN}cool.py — coolenglish.edu.tw 終端機工具{RESET}
 {DIM}可用指令列表（在 cool> 提示符下輸入）：{RESET}
 
-  {GREEN}cool -l{RESET}, {GREEN}--login{RESET}     登入帳號
-  {GREEN}cool -a{RESET}, {GREEN}--account{RESET}   帳號狀態與選擇
-  {GREEN}cool -g{RESET}, {GREEN}--go{RESET}        開啟課程連結組
-  {GREEN}cool -u{RESET}, {GREEN}--url{RESET}       新增／刪除課程連結
-  {GREEN}cool -t{RESET}, {GREEN}--time{RESET}      取得學習時數
-  {GREEN}cool -k{RESET}, {GREEN}--kind{RESET}      判斷連結是影片、學習還是不記錄
-  {GREEN}cool -n{RESET}, {GREEN}--name{RESET}      重新命名帳號／連結組
-  {GREEN}cool -c{RESET}, {GREEN}--color{RESET}     自訂顏色
-  {GREEN}cool -v{RESET}, {GREEN}--version{RESET}   顯示版本
-  {GREEN}cool -h{RESET}, {GREEN}--help{RESET}      顯示說明
-  {GREEN}sudo{RESET}                   取得管理權限，可放在指令前
-  {GREEN}>{RESET}                      附加設定給前面的指令：/show /timer /delay /at /repeat /clear /exit
-  {GREEN}( ){RESET}                    括號群組：一次對多個東西附值，例：-h > (/show | /at)
-  {GREEN}&&{RESET}                     依序執行，前一個失敗就停止
-  {GREEN}|{RESET}                      依序執行，不論成敗
+  {CYAN}cool -l{RESET}, {CYAN}--login{RESET}     登入帳號
+  {CYAN}cool -a{RESET}, {CYAN}--account{RESET}   帳號狀態與選擇
+  {CYAN}cool -g{RESET}, {CYAN}--go{RESET}        開啟課程連結組
+  {CYAN}cool -u{RESET}, {CYAN}--url{RESET}       新增／刪除課程連結
+  {CYAN}cool -t{RESET}, {CYAN}--time{RESET}      取得學習時數
+  {CYAN}cool -k{RESET}, {CYAN}--kind{RESET}      判斷連結是影片、學習還是不記錄
+  {CYAN}cool -n{RESET}, {CYAN}--name{RESET}      重新命名帳號／連結組
+  {CYAN}cool -c{RESET}, {CYAN}--color{RESET}     自訂顏色
+  {CYAN}cool -v{RESET}, {CYAN}--version{RESET}   顯示版本
+  {CYAN}cool -h{RESET}, {CYAN}--help{RESET}      顯示說明
+  {CYAN}sudo{RESET}                   取得管理權限，可放在指令前
+  {CYAN}>{RESET}                      附加設定給前面的指令：/show /timer /delay /at /repeat /clear /exit
+  {CYAN}( ){RESET}                    括號群組：一次對多個東西附值，例：-h > (/show | /at)
+  {CYAN}&&{RESET}                     依序執行，前一個失敗就停止
+  {CYAN}|{RESET}                      依序執行，不論成敗
 
   {DIM}在任何指令後加 -h 看詳細說明（含 /clear、/exit、/timer 等 slash 指令），例：cool -g -h、/clear -h{RESET}
   {DIM}例：cool -g > /timer 1:30:00（90 分鐘後自動關閉）  cool -c > /timer 30（最多開 30 秒）{RESET}
@@ -69,9 +69,9 @@ CMD_HELP = {
   /show        一開始就顯示瀏覽器視窗（取代舊的 -s）
   /timer T     登入超過時間就中止      /delay T、/at 時:分  延後開始      /repeat N  重複
 {YELLOW}範例{RESET}
-  {GREEN}cool -l{RESET}                      背景登入
-  {GREEN}cool -l > /show{RESET}              看得到瀏覽器的登入
-  {GREEN}sudo cool -l{RESET}                 重新登入並自動帶入已儲存的密碼
+  {CYAN}cool -l{RESET}                      背景登入
+  {CYAN}cool -l > /show{RESET}              看得到瀏覽器的登入
+  {CYAN}sudo cool -l{RESET}                 重新登入並自動帶入已儲存的密碼
 {YELLOW}相關{RESET}  cool -a 看帳號與 Cookie 狀態｜cool -A 完整帳號清單｜cool -n 改帳號名稱｜cool passwd 設定 sudo 密碼""",
 
     "account": f"""{CYAN}cool -a / cool --account{RESET}  帳號狀態與選擇
@@ -86,8 +86,8 @@ CMD_HELP = {
 {YELLOW}注意{RESET}
   cool -a 不接受額外參數。Cookie 過期請用 cool -l 重新登入。
 {YELLOW}範例{RESET}
-  {GREEN}cool -a{RESET}
-  {GREEN}cool -a > /timer 30{RESET}          選單最多停 30 秒，沒操作就自動離開
+  {CYAN}cool -a{RESET}
+  {CYAN}cool -a > /timer 30{RESET}          選單最多停 30 秒，沒操作就自動離開
 {YELLOW}相關{RESET}  cool -l 登入／重新登入｜cool -A 不經選單直接列出全部帳號｜cool -n 改名""",
 
     "go": f"""{CYAN}cool -g / cool --go{RESET}  開啟課程連結組
@@ -107,10 +107,10 @@ CMD_HELP = {
   /delay T     等 T 之後才開始      /at 21:30  到指定時刻才開始      /repeat N  連續執行 N 次
   /exit        結束後離開 cool      /clear  結束後清畫面
 {YELLOW}範例{RESET}
-  {GREEN}cool -g{RESET}                       互動選擇連結組
-  {GREEN}cool -g a|b > /timer 1:30:00{RESET}  開 a、b 兩組，90 分鐘後自動關閉
-  {GREEN}cool -g all > /show{RESET}           全部連結組，顯示瀏覽器
-  {GREEN}cool -g a > /at 21:30 /timer 1:00:00 /exit{RESET}   9:30 開始、開 1 小時、關閉後離開 cool
+  {CYAN}cool -g{RESET}                       互動選擇連結組
+  {CYAN}cool -g a|b > /timer 1:30:00{RESET}  開 a、b 兩組，90 分鐘後自動關閉
+  {CYAN}cool -g all > /show{RESET}           全部連結組，顯示瀏覽器
+  {CYAN}cool -g a > /at 21:30 /timer 1:00:00 /exit{RESET}   9:30 開始、開 1 小時、關閉後離開 cool
 {YELLOW}相關{RESET}  cool -u 新增／刪除連結｜cool -n 重新命名連結組｜cool -h /timer 計時細節""",
 
     "url": f"""{CYAN}cool -u / cool --url{RESET}  新增／刪除課程連結
@@ -129,8 +129,8 @@ CMD_HELP = {
 {YELLOW}注意{RESET}
   cool -u 不接受網址參數，請從選單操作。
 {YELLOW}範例{RESET}
-  {GREEN}cool -u{RESET}
-  {GREEN}cool -u -w{RESET}                   批量貼上多個連結
+  {CYAN}cool -u{RESET}
+  {CYAN}cool -u -w{RESET}                   批量貼上多個連結
 {YELLOW}相關{RESET}  cool -g 開啟連結組｜cool -n 重新命名連結組｜cool -A 列出全部連結組""",
 
     "write": f"""{CYAN}cool -u -w / cool -u --write{RESET}  批量貼上課程連結
@@ -143,7 +143,7 @@ CMD_HELP = {
   2. 程式抓出所有 http/https 網址並去除重複，已存在的連結會略過。
   3. 逐筆詢問群組名稱；輸入已存在的名稱會歸入同一組。
 {YELLOW}範例{RESET}
-  {GREEN}cool -u -w{RESET}
+  {CYAN}cool -u -w{RESET}
 {YELLOW}相關{RESET}  cool -u 單筆新增／刪除｜cool -g 開啟連結組""",
 
     "kind": f"""{CYAN}cool -k / cool --kind{RESET}  判斷課程連結是「影片」「學習」還是「不記錄」
@@ -168,8 +168,8 @@ CMD_HELP = {
   只做 GET、不執行頁面 JavaScript，不會產生停留時間或影片事件；登出、刪除、提交、作答類網址一律不碰；
   請求間隔至少 1.2 秒。這是依頁面 HTML 的推測，實際算進哪種時數要對照 cool -t。
 {YELLOW}範例{RESET}
-  {GREEN}cool -k{RESET}
-  {GREEN}cool -k --deep 3{RESET}
+  {CYAN}cool -k{RESET}
+  {CYAN}cool -k --deep 3{RESET}
 {YELLOW}相關{RESET}  cool -u 管理連結｜cool -t 查時數｜cool -g 開啟連結組""",
 
     "time": f"""{CYAN}cool -t / cool --time{RESET}  取得學習時數
@@ -185,9 +185,9 @@ CMD_HELP = {
 {YELLOW}注意{RESET}
   cool -t 不接受帳號參數；Cookie 失效時請先 cool -l。
 {YELLOW}範例{RESET}
-  {GREEN}cool -t{RESET}
-  {GREEN}cool -t > /timer 10 /clear{RESET}    顯示 10 秒後清畫面
-  {GREEN}cool -t && cool -g a{RESET}          先查時數，成功再開連結組
+  {CYAN}cool -t{RESET}
+  {CYAN}cool -t > /timer 10 /clear{RESET}    顯示 10 秒後清畫面
+  {CYAN}cool -t && cool -g a{RESET}          先查時數，成功再開連結組
 {YELLOW}相關{RESET}  cool -c 調色｜cool -a 檢查 Cookie 是否過期""",
 
     "name": f"""{CYAN}cool -n / cool --name{RESET}  重新命名帳號／連結組
@@ -202,7 +202,7 @@ CMD_HELP = {
 {YELLOW}注意{RESET}
   cool -n 不接受額外參數。
 {YELLOW}範例{RESET}
-  {GREEN}cool -n{RESET}
+  {CYAN}cool -n{RESET}
 {YELLOW}相關{RESET}  cool -l 登入｜cool -u 管理連結""",
 
     "color": f"""{CYAN}cool -c / cool --color{RESET}  自訂顏色
@@ -221,11 +221,11 @@ CMD_HELP = {
 {YELLOW}互動選單{RESET}
   ↑↓ 選項目、Enter 進入色盤；色盤 ←→↑↓ 移動、Tab 切換分類、PgUp/PgDn 翻頁、Esc 返回。
 {YELLOW}範例{RESET}
-  {GREEN}cool -c{RESET}
-  {GREEN}cool -c set title GREEN{RESET}
-  {GREEN}cool -c set terminal_background_color #101f20{RESET}
-  {GREEN}cool -c reset title{RESET}
-  {GREEN}cool -c > /timer 30 && /clear{RESET}   選單最多開 30 秒，然後清畫面
+  {CYAN}cool -c{RESET}
+  {CYAN}cool -c set title GREEN{RESET}
+  {CYAN}cool -c set terminal_background_color #faf6ec{RESET}
+  {CYAN}cool -c reset title{RESET}
+  {CYAN}cool -c > /timer 30 && /clear{RESET}   選單最多開 30 秒，然後清畫面
 {YELLOW}相關{RESET}  桌面程式「設定 › CLI 報表配色」與終端機設定會雙向同步""",
 
     "all": f"""{CYAN}cool -A / cool --ALL{RESET}  完整帳號清單
@@ -239,8 +239,8 @@ CMD_HELP = {
   2. 每個帳號一行：[編號] 名稱 ● 狀態（正常／缺少 cookie 檔）與到期資訊，下一行是 Email。
   3. 沒有帳號時提示先執行 cool -l。
 {YELLOW}範例{RESET}
-  {GREEN}cool -A{RESET}
-  {GREEN}sudo cool -A{RESET}                  連同加密保存的密碼一起顯示
+  {CYAN}cool -A{RESET}
+  {CYAN}sudo cool -A{RESET}                  連同加密保存的密碼一起顯示
 {YELLOW}相關{RESET}  cool -a 互動選擇帳號｜cool -g 開啟連結組""",
 
     "hidden": f"""{CYAN}cool -H{RESET}  隱藏說明
@@ -252,7 +252,7 @@ CMD_HELP = {
   /IG          顯示製作者 IG 名稱與主頁面
   /INEEDLINK   顯示所有課程連結的收藏文件
 {YELLOW}範例{RESET}
-  {GREEN}cool -H{RESET}    {GREEN}/IG{RESET}    {GREEN}/INEEDLINK{RESET}
+  {CYAN}cool -H{RESET}    {CYAN}/IG{RESET}    {CYAN}/INEEDLINK{RESET}
 {YELLOW}相關{RESET}  /IG -h、/INEEDLINK -h 看各自說明""",
 
     "version": f"""{CYAN}cool -v / cool --version{RESET}  顯示版本
@@ -261,8 +261,8 @@ CMD_HELP = {
 {YELLOW}說明{RESET}
   印出 cool.py 的版本號碼，回報問題或確認桌面程式用的是哪一版時使用。
 {YELLOW}範例{RESET}
-  {GREEN}cool -v{RESET}
-  {GREEN}cool -v > /timer 5{RESET}           顯示後保留 5 秒倒數
+  {CYAN}cool -v{RESET}
+  {CYAN}cool -v > /timer 5{RESET}           顯示後保留 5 秒倒數
 {YELLOW}相關{RESET}  桌面程式「設定 › 工作區 › cool.py 來源」會顯示實際載入的版本、更新時間與資料夾""",
 
     "help": f"""{CYAN}cool -h / cool --help  ·  /help{RESET}  顯示說明
@@ -275,7 +275,7 @@ CMD_HELP = {
   -h 可以加在任何指令、slash 指令、修飾符後面；也可以寫成 --help 或 /help。
   詳細說明固定包含：用法、說明、運作方式、選項、範例、相關指令。
 {YELLOW}範例{RESET}
-  {GREEN}cool -h{RESET}    {GREEN}cool -l -h{RESET}    {GREEN}cool -u -w -h{RESET}    {GREEN}/passwd -h{RESET}    {GREEN}cool -h /timer{RESET}    {GREEN}cool -h > /timer 5 /clear{RESET}""",
+  {CYAN}cool -h{RESET}    {CYAN}cool -l -h{RESET}    {CYAN}cool -u -w -h{RESET}    {CYAN}/passwd -h{RESET}    {CYAN}cool -h /timer{RESET}    {CYAN}cool -h > /timer 5 /clear{RESET}""",
 
     "passwd": f"""{CYAN}/passwd  ·  cool passwd{RESET}  設定 sudo 密碼
 {YELLOW}用法{RESET}
@@ -290,8 +290,8 @@ CMD_HELP = {
 {YELLOW}注意{RESET}
   忘記密碼無法復原，已加密的帳號密碼需要重新登入才能再存。
 {YELLOW}範例{RESET}
-  {GREEN}/passwd{RESET}
-  {GREEN}sudo cool -l{RESET}          設定好之後，用 sudo 重新登入會自動帶入密碼
+  {CYAN}/passwd{RESET}
+  {CYAN}sudo cool -l{RESET}          設定好之後，用 sudo 重新登入會自動帶入密碼
 {YELLOW}相關{RESET}  sudo -h""",
 
     "sudo": f"""{CYAN}sudo{RESET}  取得管理權限
@@ -306,9 +306,9 @@ CMD_HELP = {
   2. 密碼輸入時不會顯示字元；錯誤會拒絕。
   3. 權限只在這一行有效，下一行自動收回；可放在 && / | 串接的每一段前面。
 {YELLOW}範例{RESET}
-  {GREEN}sudo cool -l{RESET}
-  {GREEN}sudo cool -A{RESET}
-  {GREEN}sudo cool -t && sudo cool -g a{RESET}
+  {CYAN}sudo cool -l{RESET}
+  {CYAN}sudo cool -A{RESET}
+  {CYAN}sudo cool -t && sudo cool -g a{RESET}
 {YELLOW}相關{RESET}  /passwd -h""",
 
     # ───────────────────────── slash 指令 ─────────────────────────
@@ -324,9 +324,9 @@ CMD_HELP = {
   畫面也會保留到時間到才清，倒數中 Ctrl+C 可取消。
   /clear 也可以單獨帶設定：/clear > /timer 5 表示 5 秒後清畫面。
 {YELLOW}範例{RESET}
-  {GREEN}/clear{RESET}
-  {GREEN}cool -h > /timer 5 /clear{RESET}      說明顯示 5 秒後清掉
-  {GREEN}cool -c > /timer 30 && /clear{RESET}
+  {CYAN}/clear{RESET}
+  {CYAN}cool -h > /timer 5 /clear{RESET}      說明顯示 5 秒後清掉
+  {CYAN}cool -c > /timer 30 && /clear{RESET}
 {YELLOW}相關{RESET}  cool -h /timer""",
 
     "exit": f"""{CYAN}/exit{RESET}（別名 /quit、/q）  離開 cool
@@ -339,9 +339,9 @@ CMD_HELP = {
   屬於「結束後」階段，在 /timer 等其他設定都做完之後才離開。
   `cool -g > /timer 1:00:00 /exit` = 開瀏覽器 1 小時，關閉後自動離開 cool。
 {YELLOW}範例{RESET}
-  {GREEN}/exit{RESET}
-  {GREEN}cool -t > /exit{RESET}               查完時數就離開
-  {GREEN}cool -g a > /delay 10:00 /timer 1:00:00 /exit{RESET}
+  {CYAN}/exit{RESET}
+  {CYAN}cool -t > /exit{RESET}               查完時數就離開
+  {CYAN}cool -g a > /delay 10:00 /timer 1:00:00 /exit{RESET}
 {YELLOW}相關{RESET}  cool -h /timer""",
 
     "logo": f"""{CYAN}/logo{RESET}  顯示動態標誌
@@ -354,9 +354,9 @@ CMD_HELP = {
   需要支援 24 位元色的終端機（Windows 終端機、內嵌終端機皆可）。視窗太窄時只顯示一行文字；
   輸出被導向檔案或管線時只印靜態圖，不含控制碼。播放中按 Ctrl+C 直接跳到完整畫面。
 {YELLOW}範例{RESET}
-  {GREEN}/logo{RESET}
-  {GREEN}/logo > /repeat 3{RESET}      連播三次
-  {GREEN}/logo -h{RESET}
+  {CYAN}/logo{RESET}
+  {CYAN}/logo > /repeat 3{RESET}      連播三次
+  {CYAN}/logo -h{RESET}
 {YELLOW}相關{RESET}  /clear 清空畫面｜cool -v 版本""",
 
     "set": f"""{CYAN}/set{RESET}  CLI 設定
@@ -381,11 +381,11 @@ CMD_HELP = {
   r         還原此項；在分類上則還原整個分類
   q Esc     離開　　滑鼠左鍵點一行可選取，點值的位置可切換
 {YELLOW}範例{RESET}
-  {GREEN}/set{RESET}
-  {GREEN}/set pet.color blue{RESET}
-  {GREEN}/set break.minutes 45{RESET}    每 45 分鐘提醒休息
-  {GREEN}/set startup.logo on{RESET}
-  {GREEN}/set reset{RESET}
+  {CYAN}/set{RESET}
+  {CYAN}/set pet.color blue{RESET}
+  {CYAN}/set break.minutes 45{RESET}    每 45 分鐘提醒休息
+  {CYAN}/set startup.logo on{RESET}
+  {CYAN}/set reset{RESET}
 {YELLOW}相關{RESET}  /pet 小寵物｜/story 製作故事｜cool -c 顏色""",
 
     "pet": f"""{CYAN}/pet{RESET}  小寵物
@@ -403,9 +403,9 @@ CMD_HELP = {
   /pet on|off            開／關「指令之間偶爾跑過來」的路過動畫（off 也會同時關掉常駐）
   /pet status            看目前開或關
 {YELLOW}說明{RESET}
-  {GREEN}八個品種{RESET}，每個都有自己的預設名字（貓 Bit、狗 Pochi、兔 Momo、狐狸 Ember、熊貓 Bamboo、企鵝 Pingu、小雞 Piyo、史萊姆 Jelly），
+  {CYAN}八個品種{RESET}，每個都有自己的預設名字（貓 Bit、狗 Pochi、兔 Momo、狐狸 Ember、熊貓 Bamboo、企鵝 Pingu、小雞 Piyo、史萊姆 Jelly），
   也能自己取名；名字會顯示在分隔線上。畫面是程序式畫出的高解析點陣（帶描邊與色階），不是糊成一團的色塊。
-  {GREEN}常駐模式{RESET}：在互動模式 cool> 的最下面留幾列給牠（1 列分隔線＋牠的身體），上面照常輸入、輸出、捲動。
+  {CYAN}常駐模式{RESET}：在互動模式 cool> 的最下面留幾列給牠（1 列分隔線＋牠的身體），上面照常輸入、輸出、捲動。
   牠會自己散步、發呆；你很久沒動作（/set 可調，預設 2 分鐘）就睡著，一打字就醒；
   指令成功會開心扭動並說句話，失敗會失落；休息提醒、專注結束時也會有反應。
   跑很久的指令（例如 -g 開著課程）期間牠也繼續走。/story、/set、/focus、-c 這類全螢幕畫面會先請牠暫停，離開後回來。
@@ -418,7 +418,7 @@ CMD_HELP = {
   上層空間的背景是剛才那一屏的備份：文字照原樣，顏色用 16 色近似，所以看起來顏色可能稍有不同。
 {YELLOW}運作方式{RESET}
   常駐模式用終端機的「捲動區域」保留最下面幾列；需要視窗至少 51×16，太小時不會啟動（已記住設定）。
-  {GREEN}滑鼠注意{RESET}：只有在 cool> 等你輸入時才接管滑鼠（指令一開始執行就還給終端機）；接管期間要選取文字請按住 Shift，
+  {CYAN}滑鼠注意{RESET}：只有在 cool> 等你輸入時才接管滑鼠（指令一開始執行就還給終端機）；接管期間要選取文字請按住 Shift，
   滾輪也暫時不能捲動紀錄。不需要抓牠的話 /pet grab off（牠照樣常駐漫遊）。桌面程式內嵌終端機（xterm）也支援。
   輸出被導向檔案時不會出現。在 cool> 之外執行 cool.py /pet always 只是記住設定。
   /set → 趣味 → 小寵物 可調：常駐、品種、名字、大小、滑鼠抓取、吃字、走路速度、閒置多久睡著、反應指令結果、毛色等。
@@ -426,9 +426,9 @@ CMD_HELP = {
 {YELLOW}按鍵{RESET}（/pet 遊樂場）
   q Esc    離開遊樂場
 {YELLOW}範例{RESET}
-  {GREEN}/pet always{RESET}
-  {GREEN}/pet species 企鵝{RESET}
-  {GREEN}/pet name 小白{RESET}
+  {CYAN}/pet always{RESET}
+  {CYAN}/pet species 企鵝{RESET}
+  {CYAN}/pet name 小白{RESET}
 {YELLOW}相關{RESET}  /set 設定｜/story 製作故事｜/focus 專注鐘""",
 
     "focus": f"""{CYAN}/focus{RESET}  專注鐘（番茄鐘）
@@ -440,7 +440,7 @@ CMD_HELP = {
 {YELLOW}說明{RESET}
   專注一段、休息一段，輪替進行；滿 4 輪（可調）換長休息。畫面是大字倒數＋進度條，小寵物會陪你
   （專注時坐著，休息時玩），每個階段結束響鈴。專注到一半離開，滿 1 分鐘的部分也會記下來。
-  {GREEN}這只是你自己的計時器{RESET}：不會碰 Cool English 網站，也不會幫你累積網站上的學習時數；
+  {CYAN}這只是你自己的計時器{RESET}：不會碰 Cool English 網站，也不會幫你累積網站上的學習時數；
   記錄存在本機 focus_log.json，只用來算「今天專注了多少、連續幾天達標」。
 {YELLOW}按鍵{RESET}
   空白      暫停／繼續（階段結束等你時，按它開始下一段）
@@ -452,9 +452,9 @@ CMD_HELP = {
   focus.auto_next 自動接下一階段｜focus.bell 階段結束響鈴｜focus.pet 畫面顯示小寵物
   study.day_goal 每日專注目標（分鐘；0＝不設）
 {YELLOW}範例{RESET}
-  {GREEN}/focus{RESET}
-  {GREEN}/focus 50 10{RESET}
-  {GREEN}/focus stats{RESET}
+  {CYAN}/focus{RESET}
+  {CYAN}/focus 50 10{RESET}
+  {CYAN}/focus stats{RESET}
 {YELLOW}相關{RESET}  /set 設定｜/pet 小寵物｜cool -t 學習時數""",
 
     "doctor": f"""{CYAN}/doctor{RESET}  環境檢查
@@ -467,8 +467,8 @@ CMD_HELP = {
   已儲存的連結組、年級課程清單。有問題的項目下面會寫「怎麼修」。
   有「需要處理」的項目時，結尾會寫出幾項；沒有就是都正常（提醒不影響使用）。
 {YELLOW}範例{RESET}
-  {GREEN}/doctor{RESET}
-  {GREEN}/doctor --net{RESET}
+  {CYAN}/doctor{RESET}
+  {CYAN}/doctor --net{RESET}
 {YELLOW}相關{RESET}  /set 設定｜cool -a 帳號狀態""",
 
     "story": f"""{CYAN}/story{RESET}  製作故事：這個專案是怎麼做出來的
@@ -492,8 +492,8 @@ CMD_HELP = {
   版面依終端機大小調整：寬 105 欄以上說明放右邊，否則放下面；放不下的說明自動分頁。拉動視窗會即時重排。
   視窗小於 51×18 或輸出被導向檔案時改印文字版。圖表、指令輸出與連結是示意內容，不含任何帳號或紀錄。
 {YELLOW}範例{RESET}
-  {GREEN}/story{RESET}
-  {GREEN}/story 29{RESET}    從「除錯事件簿」開始
+  {CYAN}/story{RESET}
+  {CYAN}/story 29{RESET}    從「除錯事件簿」開始
 {YELLOW}相關{RESET}  /logo 動態標誌｜cool -h""",
 
     "ig": f"""{CYAN}/IG{RESET}  製作者 IG
@@ -502,7 +502,7 @@ CMD_HELP = {
 {YELLOW}說明{RESET}
   顯示製作者的 IG 名稱與主頁面網址。不需要登入，不接受參數。
 {YELLOW}範例{RESET}
-  {GREEN}/IG{RESET}
+  {CYAN}/IG{RESET}
 {YELLOW}相關{RESET}  cool -H 列出隱藏指令｜/INEEDLINK""",
 
     "ineedlink": f"""{CYAN}/INEEDLINK{RESET}  課程連結收藏
@@ -511,7 +511,7 @@ CMD_HELP = {
 {YELLOW}說明{RESET}
   顯示所有課程連結的收藏文件網址（Google 文件），可複製後用 cool -u -w 批量貼入。
 {YELLOW}範例{RESET}
-  {GREEN}/INEEDLINK{RESET}
+  {CYAN}/INEEDLINK{RESET}
 {YELLOW}相關{RESET}  cool -u -w 批量貼上連結｜/IG｜cool -H""",
 
     # ───────────────────────── 修飾符與串接 ─────────────────────────
@@ -528,9 +528,9 @@ CMD_HELP = {
   一次附加給多個指令或對多個項目：用括號 ( )，見 cool -h group。
   內部固定依 ① → ② → ③ 的順序執行，與你寫的順序無關。
 {YELLOW}範例{RESET}
-  {GREEN}cool -h > /timer 5 /clear{RESET}
-  {GREEN}cool -g a|b > /delay 10:00 /timer 1:00:00 /exit{RESET}
-  {GREEN}cool -t > /at 07:05{RESET}
+  {CYAN}cool -h > /timer 5 /clear{RESET}
+  {CYAN}cool -g a|b > /delay 10:00 /timer 1:00:00 /exit{RESET}
+  {CYAN}cool -t > /at 07:05{RESET}
 {YELLOW}寫法很寬鬆{RESET}
   全形＞｜：、少打空白（/timer5）、中文單位（5分、30秒）、| 接在修飾符前，都可以。
 {YELLOW}提醒{RESET}
@@ -546,8 +546,8 @@ CMD_HELP = {
   只有 cool -l 與 cool -g；其他指令不開瀏覽器，加了會提示不支援。
   cool -l 遇到雙重驗證時即使沒加 /show 也會自動顯示視窗。
 {YELLOW}範例{RESET}
-  {GREEN}cool -l > /show{RESET}
-  {GREEN}cool -g a > /show /timer 30:00{RESET}
+  {CYAN}cool -l > /show{RESET}
+  {CYAN}cool -g a > /show /timer 30:00{RESET}
 {YELLOW}相關{RESET}  cool -l -h、cool -g -h""",
 
     "timer": f"""{CYAN}> /timer 時:分:秒{RESET}（別名 /for）  執行中的倒數
@@ -565,9 +565,9 @@ CMD_HELP = {
 {YELLOW}注意{RESET}
   想「延遲後才執行」請用 /delay 或 /at，不是 /timer。
 {YELLOW}範例{RESET}
-  {GREEN}cool -h > /timer 0:0:2{RESET}              顯示說明，倒數 2 秒後結束
-  {GREEN}cool -g a|b > /timer 1:30:00{RESET}        開瀏覽器 90 分鐘後自動關閉
-  {GREEN}cool -c > /timer 30 && /clear{RESET}
+  {CYAN}cool -h > /timer 0:0:2{RESET}              顯示說明，倒數 2 秒後結束
+  {CYAN}cool -g a|b > /timer 1:30:00{RESET}        開瀏覽器 90 分鐘後自動關閉
+  {CYAN}cool -c > /timer 30 && /clear{RESET}
 {YELLOW}相關{RESET}  cool -h /delay、cool -h /at、cool -h /clear""",
 
     "delay": f"""{CYAN}> /delay 時:分:秒{RESET}  延遲後才開始
@@ -577,8 +577,8 @@ CMD_HELP = {
   「開始前」階段：先等 T 再執行指令；等待時顯示倒數，Ctrl+C 取消（指令不會執行）。
   不能與 /at 同時使用；可與 /timer 合用（/timer 從開始執行那一刻才算）。
 {YELLOW}範例{RESET}
-  {GREEN}cool -t > /delay 10:00{RESET}                  10 分鐘後查時數
-  {GREEN}cool -g a > /delay 1:00:00 /timer 2:00:00{RESET}  1 小時後開、開 2 小時
+  {CYAN}cool -t > /delay 10:00{RESET}                  10 分鐘後查時數
+  {CYAN}cool -g a > /delay 1:00:00 /timer 2:00:00{RESET}  1 小時後開、開 2 小時
 {YELLOW}相關{RESET}  cool -h /at、cool -h /timer""",
 
     "at": f"""{CYAN}> /at 時:分[:秒]{RESET}  到指定時刻才開始
@@ -588,8 +588,8 @@ CMD_HELP = {
   「開始前」階段：等到指定時刻（24 小時制）才執行；時刻已過就排到明天。
   等待時顯示倒數，Ctrl+C 取消。不能與 /delay 同時使用。
 {YELLOW}範例{RESET}
-  {GREEN}cool -t > /at 07:05{RESET}
-  {GREEN}cool -g a > /at 21:30 /timer 1:00:00{RESET}
+  {CYAN}cool -t > /at 07:05{RESET}
+  {CYAN}cool -g a > /at 21:30 /timer 1:00:00{RESET}
 {YELLOW}相關{RESET}  cool -h /delay、cool -h /timer""",
 
     "repeat": f"""{CYAN}> /repeat 次數{RESET}  連續執行
@@ -599,8 +599,8 @@ CMD_HELP = {
   把指令連續執行 N 次（1～50），每次之間顯示「第 i/N 次」；其中一次失敗就停止。
   搭配 /timer 時每次各自計時；/delay、/at 只在第一次之前等待。
 {YELLOW}範例{RESET}
-  {GREEN}cool -t > /repeat 3{RESET}
-  {GREEN}cool -t > /repeat 4 /timer 5{RESET}
+  {CYAN}cool -t > /repeat 3{RESET}
+  {CYAN}cool -t > /repeat 4 /timer 5{RESET}
 {YELLOW}相關{RESET}  cool -h /timer""",
 
     "group": f"""{CYAN}( )  括號群組{RESET}  一次對多個東西附值
@@ -619,10 +619,10 @@ CMD_HELP = {
   cool -g a > (/timer 1:00:00 | /timer 2:00:00)      用 |：分成兩次執行，各用一個時間
   cool -g a > (/timer 1:00:00 /show)                 用空白：同一次執行同時套用兩個設定
 {YELLOW}範例{RESET}
-  {GREEN}-h > (/show | /delay | /at | /repeat){RESET}      一次看四個修飾符的說明
-  {GREEN}(cool -t | cool -a) > /timer 5{RESET}             兩個指令都限時 5 秒
-  {GREEN}cool -t && (cool -c | cool -a){RESET}             查時數成功後，依序開調色與帳號選單
-  {GREEN}(cool -t | cool -a) > (/timer 5 | /timer 9){RESET}   4 種組合各一次
+  {CYAN}-h > (/show | /delay | /at | /repeat){RESET}      一次看四個修飾符的說明
+  {CYAN}(cool -t | cool -a) > /timer 5{RESET}             兩個指令都限時 5 秒
+  {CYAN}cool -t && (cool -c | cool -a){RESET}             查時數成功後，依序開調色與帳號選單
+  {CYAN}(cool -t | cool -a) > (/timer 5 | /timer 9){RESET}   4 種組合各一次
 {YELLOW}注意{RESET}
   只有出現在行首，或 > | ; & ( 後面的 ( 才算群組，所以 cool -n 名稱(備註) 這種參數裡的括號不受影響。
   括號沒有成對、或內容是空的，整行都不會執行。""",
@@ -638,9 +638,9 @@ CMD_HELP = {
   所以 cool -g a|b 的多選語法不受影響。
   串接符號旁邊缺少指令（例如 cool -t &&）時，整行都不執行並說明原因。
 {YELLOW}範例{RESET}
-  {GREEN}cool -t && cool -g a|b{RESET}
-  {GREEN}cool -t | cool -g{RESET}
-  {GREEN}cool -c > /timer 3 && /clear{RESET}
+  {CYAN}cool -t && cool -g a|b{RESET}
+  {CYAN}cool -t | cool -g{RESET}
+  {CYAN}cool -c > /timer 3 && /clear{RESET}
 {YELLOW}相關{RESET}  cool -h >""",
 }
 

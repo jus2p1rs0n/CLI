@@ -8,6 +8,7 @@ import shutil
 import sys
 import time
 
+from . import lightmode
 from .version import VERSION
 from .fullscreen import fullscreen
 
@@ -46,6 +47,8 @@ def _paint(line: str, row: int, phase: float, reveal: int, shine: float) -> str:
         if ch != "█":                                   # 框線字元稍微壓暗，做出立體感
             r, g, b = int(r * 0.6), int(g * 0.6), int(b * 0.6)
         r, g, b = (int(v + (255 - v) * glow) for v in (r, g, b))
+        if lightmode.light():
+            r, g, b = lightmode.ink(r, g, b)
         code = f"\033[38;2;{r};{g};{b}m"
         if code != last:
             out.append(code)

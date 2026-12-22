@@ -232,13 +232,87 @@ Column {
             }
             Pref {
                 width: parent.width
-                title: "最小化到系統匣"
-                desc: "關閉視窗時不結束程式"
+                title: "關閉時收到系統匣"
+                desc: "按視窗的 ✕ 只收起來，寵物繼續在桌面上；右鍵系統匣圖示可結束程式"
                 icon: "minimize"
                 Toggle {
                     anchors.verticalCenter: parent.verticalCenter
-                    checked: Backend.settings.trayOnClose === true
-                    onToggled: function (v) { Backend.updateSetting("trayOnClose", v) }
+                    checked: Backend.settings.closeToTray !== false
+                    onToggled: function (v) { Backend.updateSetting("closeToTray", v) }
+                }
+            }
+        }
+    }
+
+    // 桌面寵物
+    Card {
+        width: parent.width
+        height: petBox.height + 44
+        Column {
+            id: petBox
+            x: 22; y: 22; width: parent.width - 44; spacing: 4
+
+            SectionTitle {
+                width: parent.width
+                eyebrow: "DESKTOP PET"
+                title: "桌面寵物"
+                desc: "在螢幕底部走動，可以抓起來丟；右鍵或系統匣可以換品種和毛色"
+            }
+            Pref {
+                width: parent.width
+                title: "顯示寵物"
+                desc: "全螢幕影片、遊戲或簡報時會自動躲起來"
+                icon: "pets"
+                Toggle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: Backend.settings.petEnabled !== false
+                    onToggled: function (v) { Backend.updateSetting("petEnabled", v) }
+                }
+            }
+            Pref {
+                width: parent.width
+                title: "寵物提醒"
+                desc: "登入過期、本月時數、休息眼睛、太晚了；最多十分鐘開口一次"
+                icon: "notifications"
+                Toggle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: Backend.settings.petReminders !== false
+                    onToggled: function (v) { Backend.updateSetting("petReminders", v) }
+                }
+            }
+            Pref {
+                width: parent.width
+                title: "面板樣式"
+                desc: "點寵物時：身體＝寵物放大成面板，眼睛留在上面；卡片＝圓角卡片，標題帶寵物肖像"
+                icon: "dashboard"
+                Seg {
+                    anchors.verticalCenter: parent.verticalCenter
+                    model: ["寵物身體", "簡約卡片"]
+                    currentIndex: Backend.settings.petDashStyle === "card" ? 1 : 0
+                    onPicked: function (i) { Backend.updateSetting("petDashStyle", i === 1 ? "card" : "body") }
+                }
+            }
+            Pref {
+                width: parent.width
+                title: "展開與收起動畫"
+                desc: "身體樣式是寵物放大、縮回；卡片樣式是魔術精靈"
+                icon: "animation"
+                Toggle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: Backend.settings.petDashAnim !== false
+                    onToggled: function (v) { Backend.updateSetting("petDashAnim", v) }
+                }
+            }
+            Pref {
+                width: parent.width
+                title: "大小"
+                desc: "寵物在桌面上的尺寸"
+                icon: "open_in_full"
+                Seg {
+                    anchors.verticalCenter: parent.verticalCenter
+                    model: ["小", "中", "大"]
+                    currentIndex: Math.max(0, ["small", "medium", "large"].indexOf(Backend.settings.petSize || "medium"))
+                    onPicked: function (i) { Backend.updateSetting("petSize", ["small", "medium", "large"][i]) }
                 }
             }
         }

@@ -11,7 +11,7 @@ BOLD = "\033[1m"
 REVERSE = "\033[7m"
 RED_BG = "\033[41m"
 WHITE = "\033[1;37m"
-RED_BG_WHITE = "\033[41;97m"
+RED_BG_WHITE = "\033[41;38;5;231m"
 
 ANS_MEM = None
 
@@ -19,9 +19,9 @@ BASE_NAMED = {
     "GREEN": GREEN, "RED": RED, "YELLOW": YELLOW, "BLUE": BLUE,
     "CYAN": CYAN, "MAGENTA": MAGENTA, "WHITE": WHITE, "DIM": DIM, "RESET": RESET,
     "RED_BG": RED_BG, "RED_BG_WHITE": RED_BG_WHITE,
-    "YELLOW_BG_WHITE": "\033[43;97m", "BLUE_BG_WHITE": "\033[44;97m",
-    "MAGENTA_BG_WHITE": "\033[45;97m", "CYAN_BG_WHITE": "\033[46;97m",
-    "GREEN_BG_WHITE": "\033[42;97m",
+    "YELLOW_BG_WHITE": "\033[43;38;5;231m", "BLUE_BG_WHITE": "\033[44;38;5;231m",
+    "MAGENTA_BG_WHITE": "\033[45;38;5;231m", "CYAN_BG_WHITE": "\033[46;38;5;231m",
+    "GREEN_BG_WHITE": "\033[42;38;5;231m",
     "ORANGE": "\033[38;5;208m", "ORANGE_BG": "\033[48;5;208m",
     "PURPLE": "\033[38;5;135m", "PURPLE_BG": "\033[48;5;135m",
     "PINK": "\033[38;5;213m", "PINK_BG": "\033[48;5;213m",
@@ -140,9 +140,9 @@ def _hex_to_ansi(hex_str: str, bg: bool = False) -> str | None:
 DEFAULT_COLORS = {
     "title": "MAGENTA", "title_text": "WHITE", "header": "CYAN",
     "cur": "REVERSE", "low": "RED_BG_WHITE", "url": "DIM", "sep": "DIM",
-    "terminal_cursor_color": "#70f5d3",
-    "terminal_text_color": "#d8fff4",
-    "terminal_background_color": "#101f20",
+    "terminal_cursor_color": "#9a6b3f",
+    "terminal_text_color": "#2f2a22",
+    "terminal_background_color": "#faf6ec",
 }
 COLOR_DESCRIPTIONS = {
     "title": "標題外框 ┏━┓", "title_text": "標題文字 學習時間 - 116電機 ...",
@@ -232,6 +232,12 @@ def apply_terminal_colors():
         value = colors.get(key, DEFAULT_COLORS[key])
         if isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
             output.append(f"\033]{osc};{value}\007")
+    from . import lightmode
+    lightmode.reset()
+    if lightmode.light():                       # 米白底：16 色也換成深色版
+        output += [f"\033]4;{i};{c}\007" for i, c in enumerate(lightmode.PALETTE)]
+    else:
+        output.append("\033]104\007")            # 深色底：還原終端機自己的色盤
     if output:
         sys.stdout.write("".join(output))
         sys.stdout.flush()

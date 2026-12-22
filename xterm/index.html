@@ -30,6 +30,14 @@ const baseTheme = {
   brightYellow:'#f5f543', brightBlue:'#3b8eea', brightMagenta:'#d670d6',
   brightCyan:'#29b8db', brightWhite:'#ffffff'
 };
+const lightAnsi = {
+  selectionBackground:'#d9cbb0',
+  black:'#2f2a22', red:'#b3261e', green:'#2e6b30', yellow:'#8a5a00',
+  blue:'#2456a6', magenta:'#8e3a8e', cyan:'#00697a', white:'#4a443a',
+  brightBlack:'#7a7266', brightRed:'#c4362c', brightGreen:'#367a38',
+  brightYellow:'#95640a', brightBlue:'#2f66bd', brightMagenta:'#a044a0',
+  brightCyan:'#007a8c', brightWhite:'#2f2a22'
+};
 const term = new Terminal({
   fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, monospace',
   fontSize: 14, lineHeight: 1.25, cursorBlink: true, cursorStyle: 'bar', cursorWidth: 2,
@@ -55,7 +63,10 @@ let replaying = true;        // 連上 shell、歷史重播完成前，忽略 xt
 function applyConfig(){
   if (!cfg) return;
   let o; try { o = JSON.parse(cfg.json); } catch(e) { return; }
-  const theme = Object.assign({}, baseTheme, { background:o.background, foreground:o.foreground, cursor:o.cursor, cursorAccent:o.background });
+  // 米白等淺色背景：16 色換成深色版，否則白字、黃字看不見
+  const n = parseInt(String(o.background).slice(1), 16);
+  const isLight = 0.2126 * (n >> 16) + 0.7152 * (n >> 8 & 255) + 0.0722 * (n & 255) > 150;
+  const theme = Object.assign({}, baseTheme, isLight ? lightAnsi : {}, { background:o.background, foreground:o.foreground, cursor:o.cursor, cursorAccent:o.background });
   term.options.theme = theme;
   term.options.fontSize = o.fontSize;
   term.options.fontFamily = '"' + o.fontFamily + '", "Cascadia Mono", Consolas, monospace';

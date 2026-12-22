@@ -23,7 +23,7 @@ Item {
     }
 
     readonly property var cats: [
-        { id: "appearance", name: "外觀", icon: "palette", desc: "24 組主題、種子色、介面字級與對比", meta: "主題庫 · 變體 · 字級", file: "Appearance.qml" },
+        { id: "appearance", name: "外觀", icon: "palette", desc: "25 組主題、種子色、介面字級與對比", meta: "主題庫 · 變體 · 字級", file: "Appearance.qml" },
         { id: "terminal", name: "終端機", icon: "terminal", desc: "預覽字型、游標與背景色（配色同步 CLI）", meta: "字級 · 配色 · 同步", file: "Terminal.qml" },
         { id: "workspace", name: "工作區", icon: "space_dashboard", desc: "側邊欄行為、啟動頁面與預設登入模式", meta: "導覽 · 啟動 · 視窗", file: "Workspace.qml" },
         { id: "reports", name: "報表", icon: "monitoring", desc: "學習門檻、警示色與自動更新", meta: "門檻 · 匯出 · 更新", file: "ReportSettings.qml" },

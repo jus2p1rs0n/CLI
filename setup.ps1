@@ -125,8 +125,18 @@ try {
     else { Say '找不到 Edge 或 Chrome，登入功能需要其中一個：https://www.google.com/chrome/' Yellow }
 
     if ($Mode -eq 'cli') {
-        if ($DryRun) { Say '[DryRun] 會開啟：cli\cool.py（命令列版）' Yellow; exit 0 }
+        if ($DryRun) {
+            if (-not (Test-Path (Join-Path $root 'cli\.story_seen'))) { Say '[DryRun] 第一次使用：會先播放 cool.py /story' Yellow }
+            Say '[DryRun] 會開啟：cli\cool.py（命令列版）' Yellow; exit 0
+        }
         Set-Location (Join-Path $root 'cli')
+        $seen = Join-Path $root 'cli\.story_seen'
+        if (-not (Test-Path $seen)) {                          # 第一次使用：先播 /story 認識一下
+            Say '第一次使用，先帶你看一遍介紹（/story）。左右鍵翻頁，按 Q 離開就進入命令列。' Cyan
+            Start-Sleep 3
+            & $py cool.py /story
+            if ($LASTEXITCODE -eq 0) { Set-Content $seen (Get-Date -Format s) }
+        }
         & $py cool.py
         exit 0
     }

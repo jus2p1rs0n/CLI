@@ -37,7 +37,7 @@ Windows 桌面工作台，用來管理 [coolenglish.edu.tw](https://coolenglish.
 - **內嵌終端機：** xterm.js（`xterm/`）透過 QWebChannel 連到 Windows ConPTY（`conpty.cpp`、`qml_pty_bridge.cpp`），
   支援多分頁、歷史重播、下方或右側停靠。附帶的 `conpty/conpty.dll` 與 `OpenConsole.exe` 來自 Windows Terminal（MIT）。
 - **網路紀錄：** 把 CLI 執行時輸出的事件（`@@COOL_PLAYWRIGHT_LOG@@`）整理成工作階段，可看排版、原始 JSONL 與 CLI 畫面。
-- **主題：** `color_engine.cpp` 以 OKLCH 產生色盤並檢查對比，24 組預設主題。
+- **主題：** `color_engine.cpp` 以 OKLCH 產生色盤並檢查對比，25 組預設主題。
 - **安全：** 密碼與 Cookie 使用 Windows DPAPI 加密保存（`native.cpp`）。
 
 資料放在 `%APPDATA%\cool`（設定 `COOL_DATA_DIR` 可改）；`cool.py` 來源預設是 `cli/`（設定 `COOL_CLI_DIR` 可改）。

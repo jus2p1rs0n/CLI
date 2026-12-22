@@ -779,12 +779,14 @@ bool Backend::syncFromCli() {
             QList<Native::Cookie> cookies = Native::parseNetscape(text);
             QString err;
             if (!saveLogin(email, name, cookies, s.value("user_id").toString(), &err)) continue;
-            // 保留 CLI 帳號紀錄的登入時間，避免來回同步反覆覆寫
+            // 保留 CLI 帳號紀錄的登入與建立時間，避免來回同步反覆覆寫
             QJsonArray cur = readArray("accounts.json");
             for (int i = 0; i < cur.size(); ++i) {
                 QJsonObject o = cur.at(i).toObject();
-                if (o.value("email").toString().compare(email, Qt::CaseInsensitive) == 0 && srcLogin.isValid()) {
-                    o["last_login"] = s.value("last_login").toString(); cur.replace(i, o);
+                if (o.value("email").toString().compare(email, Qt::CaseInsensitive) == 0) {
+                    if (srcLogin.isValid()) o["last_login"] = s.value("last_login").toString();
+                    if (existing.isEmpty() && !s.value("created_at").toString().isEmpty()) o["created_at"] = s.value("created_at");   // 第一次匯入：沿用 CLI 的建立時間
+                    cur.replace(i, o);
                 }
             }
             saveRaw(cur);
