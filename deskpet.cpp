@@ -1,6 +1,8 @@
 #include "deskpet.h"
 #include "backend.h"
 #include "petdash.h"
+#include "petgame.h"
+#include "appupdater.h"
 
 #include <QActionGroup>
 #include <utility>
@@ -15,6 +17,11 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMenu>
+#include <QFontDatabase>
+#include <QLabel>
+#include <QWidgetAction>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -190,6 +197,11 @@ DeskPet::DeskPet(Backend *backend, QObject *window, const QString &rootDir)
     });
 
     m_dash = new PetDash(this);
+    if (!qEnvironmentVariableIsEmpty("COOL_PET_MENU"))        // 只給截圖驗收用
+        QTimer::singleShot(4000, this, [this] { buildMenu(); m_menu->popup(QPoint(120, 120)); });
+    m_game = new PetGame(this);
+    if (AppUpdater *u = AppUpdater::instance())
+        connect(u, &AppUpdater::found, this, [this](const QString &v) { say(QStringLiteral("有新版本 v%1 了，點我就能更新。").arg(v), 6); });
     m_menu = new QMenu();
     connect(m_menu, &QMenu::aboutToShow, this, &DeskPet::buildMenu);
     if (QSystemTrayIcon::isSystemTrayAvailable()) {
@@ -345,9 +357,10 @@ void DeskPet::tick() {
                 if (!QApplication::screenAt(beyond)) { m_dir = -m_dir; m_pos.rx() += m_dir * step * 2; }
             }
         }
-        if (!dash && m_clock.elapsed() > m_modeUntil) chooseNext();
+        if (!dash && !m_game->active() && m_clock.elapsed() > m_modeUntil) chooseNext();   // 遊戲中寵物不亂跑
     }
     move(m_pos.toPoint());
+    m_game->step();
     if (dash) m_dash->follow();
     if (m_bubble.isVisible()) m_bubble.follow(QPoint(x() + width() / 2, y()));
     update();
@@ -547,9 +560,102 @@ void DeskPet::onHiddenToTray() {
                         QStringLiteral("視窗收到系統匣了。點圖示打開，按右鍵可以結束程式。"), m_tray->icon(), 5000);
 }
 
+// 選單的外觀跟著目前的寵物：底色、文字色、強調色取自牠現在的毛色，字體依品種挑選。
+void DeskPet::styleMenu() {
+    const QJsonObject sp = m_sprites.value("species").toObject().value(m_species).toObject();
+    const QJsonObject pal = sp.value("colors").toObject().value(m_color).toObject();
+    auto colorOf = [&](const char *key, const QColor &fallback) {
+        const QJsonArray c = pal.value(QString(QLatin1String(key))).toArray();
+        return c.size() == 3 ? QColor(c[0].toInt(), c[1].toInt(), c[2].toInt()) : fallback;
+    };
+    const QColor body = colorOf("B", QColor("#c9a46a"));
+    float h, sat, l;
+    body.getHslF(&h, &sat, &l);
+    if (h < 0) h = 0.1f;                                           // 灰階（熊貓、白色）沒有色相：用暖米色當底
+    const bool neutral = sat < 0.12f;
+    if (neutral) { h = 0.10f; }
+    auto hsl = [&](float s, float light) { return QColor::fromHslF(h, qBound(0.f, s, 1.f), qBound(0.f, light, 1.f)); };
+    const float s0 = neutral ? 0.30f : qMin(sat, 0.55f);
+    const QColor bg = hsl(s0 * 0.75f, 0.955f), hover = hsl(s0, 0.86f), line = hsl(s0 * 0.7f, 0.84f);
+    const QColor ink = hsl(s0 * 0.9f, 0.16f), muted = hsl(s0 * 0.5f, 0.45f);
+    const QColor accent = hsl(qMax(s0, 0.40f), 0.40f), border = hsl(s0, 0.72f);
+
+    // 字體：每個品種一個個性，找不到就退回預設
+    static const QHash<QString, QStringList> fonts = {
+        { "cat", { "Microsoft JhengHei UI" } }, { "dog", { "Microsoft JhengHei UI" } }, { "rabbit", { "Microsoft JhengHei UI Light", "Microsoft JhengHei UI" } },
+        { "fox", { "DFKai-SB", "標楷體", "Microsoft JhengHei UI" } }, { "panda", { "DFKai-SB", "標楷體", "Microsoft JhengHei UI" } },
+        { "penguin", { "Bahnschrift", "Microsoft JhengHei UI" } }, { "chick", { "Segoe UI Semibold", "Microsoft JhengHei UI" } },
+        { "slime", { "Segoe UI Variable Text", "Microsoft JhengHei UI" } } };
+    QString family = QStringLiteral("Microsoft JhengHei UI");
+    const QStringList have = QFontDatabase::families();
+    for (const QString &f : fonts.value(m_species)) if (have.contains(f)) { family = f; break; }
+    const bool serif = family == "DFKai-SB" || family == "標楷體";
+    const int px = serif ? 15 : 14;
+
+    // 子選單的小箭頭：用強調色畫一個，存成圖檔給樣式表用
+    QImage arrow(16, 16, QImage::Format_ARGB32);
+    arrow.fill(Qt::transparent);
+    {
+        QPainter p(&arrow);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(accent, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPolyline(QPolygonF({ QPointF(5.5, 3.5), QPointF(10.5, 8), QPointF(5.5, 12.5) }));
+    }
+    const QString arrowPath = QDir::temp().filePath(QStringLiteral("cool_menu_arrow_%1.png").arg(accent.name().mid(1)));
+    arrow.save(arrowPath);
+
+    const QString css = QStringLiteral(
+        "QMenu{background:%1;border:1px solid %2;border-radius:14px;padding:6px;font-family:'%3';font-size:%4px;}"
+        "QMenu::item{padding:7px 30px 7px 26px;margin:1px 2px;border-radius:9px;color:%5;background:transparent;}"
+        "QMenu::item:selected{background:%6;color:%5;}"
+        "QMenu::item:disabled{color:%7;}"
+        "QMenu::separator{height:1px;background:%8;margin:5px 12px;}"
+        "QMenu::indicator{width:8px;height:8px;left:9px;border-radius:4px;}"
+        "QMenu::indicator:checked{background:%9;}"
+        "QMenu::right-arrow{image:url(%10);width:16px;height:16px;margin-right:8px;}"
+        "QLabel#petMenuName{color:%5;font-size:%11px;font-weight:600;background:transparent;}"
+        "QLabel#petMenuSub{color:%7;font-size:12px;background:transparent;}")
+        .arg(bg.name(), border.name(), family).arg(px).arg(ink.name(), hover.name(), muted.name(), line.name(), accent.name(),
+             QString(arrowPath).replace('\\', '/')).arg(px + 3);
+    m_menu->setStyleSheet(css);
+    auto frame = [](QMenu *m) {
+        m->setWindowFlags(m->windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+        m->setAttribute(Qt::WA_TranslucentBackground);
+    };
+    frame(m_menu);
+    for (QMenu *m : m_menu->findChildren<QMenu *>()) frame(m);
+}
+
 void DeskPet::buildMenu() {
     qDeleteAll(m_menu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
     m_menu->clear();
+    {   // 選單最上面：寵物的臉和名字，一眼看出這是誰的選單
+        const QJsonObject all = m_sprites.value("species").toObject();
+        auto *w = new QWidget;
+        w->setStyleSheet("QWidget{background:transparent;}");
+        auto *row = new QHBoxLayout(w);
+        row->setContentsMargins(10, 6, 12, 6);
+        row->setSpacing(10);
+        auto *face = new QLabel;
+        const QImage pic = portrait(QStringLiteral("idle"), 0);
+        if (!pic.isNull()) face->setPixmap(QPixmap::fromImage(pic.scaled(pic.width() * 2, pic.height() * 2, Qt::KeepAspectRatio, Qt::FastTransformation)));
+        face->setStyleSheet("background:transparent;");
+        auto *col = new QVBoxLayout;
+        col->setSpacing(0);
+        auto *nm = new QLabel(m_name);
+        nm->setObjectName("petMenuName");
+        auto *sub = new QLabel(all.value(m_species).toObject().value("label").toString() + QStringLiteral("　在桌面上"));
+        sub->setObjectName("petMenuSub");
+        col->addWidget(nm);
+        col->addWidget(sub);
+        row->addWidget(face);
+        row->addLayout(col);
+        row->addStretch();
+        auto *wa = new QWidgetAction(m_menu);
+        wa->setDefaultWidget(w);
+        m_menu->addAction(wa);
+        m_menu->addSeparator();
+    }
     auto add = [this](QMenu *m, const QString &text, std::function<void()> fn) {
         return m->addAction(text, this, fn);
     };
@@ -621,6 +727,15 @@ void DeskPet::buildMenu() {
         if (running->isEmpty()) running->addAction(QStringLiteral("目前沒有"))->setEnabled(false);
     }
 
+    {
+        QMenu *game = m_menu->addMenu(m_game->active() ? QStringLiteral("小遊戲（進行中）") : QStringLiteral("小遊戲"));
+        for (auto s : { PetGame::Sport::Basket, PetGame::Sport::Soccer, PetGame::Sport::Badminton })
+            add(game, QStringLiteral("%1（60 秒）").arg(PetGame::sportName(s)), [this, s] { m_game->start(s); });
+        if (m_game->active()) add(game, QStringLiteral("結束這一局"), [this] { m_game->stop(); });
+        game->addSeparator();
+        add(game, QStringLiteral("多人連線…"), [this] { m_dash->popup(PetDash::Page::Games); });
+        game->addAction(QStringLiteral("累積積分：%1").arg(m_game->points()))->setEnabled(false);
+    }
     QMenu *focus = m_menu->addMenu(m_focusUntil.isValid()
         ? QStringLiteral("專注鐘（剩 %1 分）").arg((QDateTime::currentDateTime().secsTo(m_focusUntil) + 59) / 60)
         : QStringLiteral("專注鐘"));
@@ -693,6 +808,7 @@ void DeskPet::buildMenu() {
     m_menu->addSeparator();
     add(m_menu, secret ? QStringLiteral("開啟應用程式解鎖") : QStringLiteral("開啟應用程式"), [this] { showMainWindow(); });
     add(m_menu, QStringLiteral("結束程式"), [] { QApplication::quit(); });
+    styleMenu();
 }
 
 // ───────────────────────── 提醒 ─────────────────────────

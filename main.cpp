@@ -1,6 +1,7 @@
 // coolqml-rs — 桌面 host：純 C++ + Qt QML/WebEngine，完全不載入 Python 作為 UI。
 // 載入 coolqml-rs 自己的 qml/Main.qml；終端用 xterm.js + QWebEngineView。
 #include "deskpet.h"
+#include "appupdater.h"
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QWindow>
@@ -301,6 +302,8 @@ int main(int argc, char *argv[])
         return 0;
     }
     qmlRegisterSingletonInstance<Backend>("Cool", 1, 0, "Backend", backend);
+    auto *updater = new AppUpdater(backend, &app);
+    qmlRegisterSingletonInstance<AppUpdater>("Cool", 1, 0, "Updater", updater);
     qmlRegisterType<AvatarView>("Cool", 1, 0, "AvatarView");
     qmlRegisterType<WindowHost>("Cool", 1, 0, "WindowHost");
     // TerminalView 已改用 xterm.js (WebEngineView)，不再註冊 QPainter 版

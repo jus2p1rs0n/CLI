@@ -163,7 +163,7 @@ void Backend::applyDefaults() {
     def("systemProxy", true); def("sidebarMode", "click"); def("fontSize", 14); def("terminalFontSize", 13);
     def("invertText", false); def("restoreSession", true); def("reportAutoRefresh", false); def("reportInterval", 60); def("uiScale", 100); def("startPage", 0); def("terminalDock", "bottom"); def("reportThreshold", 720); def("showThreshold", true); def("showPractice", true);
     def("showStatusBar", true); def("showNavLabels", true); def("exportFormat", "csv"); def("reportSort", "oldest"); def("reportFlash", "#ffb300"); def("kindAuto", false); def("kindAudience", "技高"); def("kindDeep", 0); def("kindNoRecordCat", "無紀錄");
-    def("lockMinutes", 10); def("autoLock", false); def("closeToTray", true); def("petEnabled", true); def("petReminders", true); def("petSize", "medium"); def("petDashStyle", "body"); def("petName", ""); def("petDashAnim", true); def("terminalFont", "Cascadia Mono");
+    def("lockMinutes", 10); def("autoLock", false); def("closeToTray", true); def("petEnabled", true); def("petReminders", true); def("petSize", "medium"); def("petDashStyle", "body"); def("petName", ""); def("updateCheck", true); def("gamePoints", 0); def("gameBest_basket", 0); def("gameBest_soccer", 0); def("gameBest_badminton", 0); def("petDashAnim", true); def("terminalFont", "Cascadia Mono");
     def("settingsOrder", QVariantList{ "appearance", "terminal", "workspace", "reports", "cli", "network", "privacy" });
     if (!m_settings.contains("cliColors")) {
         QVariantMap cc{ { "title", "MAGENTA" }, { "titleText", "WHITE" }, { "header", "CYAN" }, { "current", "REVERSE" },

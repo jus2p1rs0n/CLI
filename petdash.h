@@ -17,7 +17,7 @@ class QProcess;
 class PetDash : public QWidget {
     Q_OBJECT
 public:
-    enum class Page { Home, Reports, Accounts, AddAccount, Courses, Work, Quick, Terminal, Settings, Help };
+    enum class Page { Home, Reports, Accounts, AddAccount, Courses, Work, Quick, Terminal, Settings, Help, Games };
     explicit PetDash(DeskPet *pet);
     ~PetDash() override;
     void popup(Page page = Page::Home);
@@ -77,6 +77,8 @@ private:
     void pageTerminal();
     void pageSettings();
     void pageHelp();
+    void pageGames();
+    void updateBlock(bool always);
     bool confirm(const QString &key);                // 兩段式確認：第一次點變成「確定？」
     void termRun(const QString &cmd);
     void termAppend(const QString &s);

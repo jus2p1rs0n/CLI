@@ -30,7 +30,7 @@ HELP_TEXT = f"""{CYAN}cool.py — coolenglish.edu.tw 終端機工具{RESET}
 
   {DIM}在任何指令後加 -h 看詳細說明（含 /clear、/exit、/timer 等 slash 指令），例：cool -g -h、/clear -h{RESET}
   {DIM}例：cool -g > /timer 1:30:00（90 分鐘後自動關閉）  cool -c > /timer 30（最多開 30 秒）{RESET}
-  {DIM}/clear 清空畫面  |  /passwd 設定密碼  |  /logo 動態標誌  |  /story 製作故事  |  /pet 小寵物  |  /set 設定  |  /focus 專注鐘  |  /doctor 環境檢查  |  /exit 離開程式{RESET}
+  {DIM}/clear 清空畫面  |  /passwd 設定密碼  |  /logo 動態標誌  |  /story 製作故事  |  /pet 小寵物  |  /set 設定  |  /focus 專注鐘  |  /doctor 環境檢查  |  /update 更新  |  /exit 離開程式{RESET}
 """
 
 def _tree_help() -> str:
@@ -470,6 +470,20 @@ CMD_HELP = {
   {CYAN}/doctor{RESET}
   {CYAN}/doctor --net{RESET}
 {YELLOW}相關{RESET}  /set 設定｜cool -a 帳號狀態""",
+
+    "update": f"""{CYAN}/update{RESET}  檢查並更新到最新版
+{YELLOW}用法{RESET}
+  /update            檢查有沒有新版，有的話問你要不要更新
+  /update --check    只檢查，不更新
+  /update rollback   還原成上一次更新前的樣子
+{YELLOW}說明{RESET}
+  從這個專案的 GitHub Releases 下載，先用 SHA-256 驗證，通過才會換檔；換檔前先備份，失敗會整批還原。
+  你的帳號、密碼、Cookie、設定不會被動到。桌面應用程式如果開著，請先關掉再更新。
+  用 git 抓下來的專案請改用 git pull。開 cool 時如果有新版，開頭會提示一行。
+{YELLOW}範例{RESET}
+  {CYAN}/update{RESET}
+  {CYAN}/update --check{RESET}
+{YELLOW}相關{RESET}  /doctor 環境檢查｜cool -v 版本""",
 
     "story": f"""{CYAN}/story{RESET}  製作故事：這個專案是怎麼做出來的
 {YELLOW}用法{RESET}

@@ -67,3 +67,6 @@ cli/reports.json
 # ── qmake 產生的檔案 ──
 Makefile
 Makefile.*
+
+# 應用程式內更新的暫存與備份
+.update/

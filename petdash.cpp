@@ -1,6 +1,8 @@
 #include "petdash.h"
 #include "backend.h"
 #include "deskpet.h"
+#include "petgame.h"
+#include "appupdater.h"
 
 #define NOMINMAX
 #include <windows.h>
@@ -722,7 +724,7 @@ int PetDash::run(QPainter *p) {
         { int(Page::AddAccount), QStringLiteral("新增帳號") }, { int(Page::Courses), QStringLiteral("課程") },
         { int(Page::Work), QStringLiteral("工作紀錄") }, { int(Page::Quick), QStringLiteral("指令搜尋") },
         { int(Page::Terminal), QStringLiteral("迷你終端機") }, { int(Page::Settings), QStringLiteral("設定") },
-        { int(Page::Help), QStringLiteral("說明") } };
+        { int(Page::Help), QStringLiteral("說明") }, { int(Page::Games), QStringLiteral("小遊戲") } };
     const Page back = m_page == Page::AddAccount ? Page::Accounts : Page::Home;
     const QString date = QLocale(QLocale::Chinese).toString(now.date(), QStringLiteral("M月d日 dddd"));
 
@@ -782,6 +784,7 @@ int PetDash::run(QPainter *p) {
         case Page::Terminal: pageTerminal(); break;
         case Page::Settings: pageSettings(); break;
         case Page::Help: pageHelp(); break;
+        case Page::Games: pageGames(); break;
         }
     }
     if (!m_footerSeen) m_bodyEnd = m_y;
@@ -792,6 +795,7 @@ int PetDash::run(QPainter *p) {
 // ───────────────────────── 首頁 ─────────────────────────
 void PetDash::pageHome() {
     const QDateTime now = QDateTime::currentDateTime();
+    updateBlock(false);
     // 現在該處理的事（時數進度另有區塊，不重複放）
     const bool has = m_hasNote;
     const QString note = m_note;
@@ -912,6 +916,8 @@ void PetDash::pageHome() {
         button(QRect(kPad + (i % 4) * (bw + 6), m_y + (i / 4) * 34, bw, 28), QString::fromUtf8(grid[i].name), [this, pg] { go(pg); });
     }
     m_y += 70;
+    button(QRect(kPad, m_y, kInner, 28), QStringLiteral("小遊戲　投籃・足球・羽球・多人連線"), [this] { go(Page::Games); });
+    m_y += 36;
     const bool muted = m_pet->m_muteUntil > now;
     const int hw = (kInner - 8) / 2;
     button(QRect(kPad, m_y, hw, 30), muted ? QStringLiteral("解除勿擾") : QStringLiteral("勿擾 1 小時"), [this, muted] {
@@ -1159,7 +1165,7 @@ void PetDash::pageQuick() {
         items.append({ title, sub, std::move(fn) });
     };
     const struct { const char *n; Page p; } pages[] = { { "報表", Page::Reports }, { "帳號", Page::Accounts }, { "課程", Page::Courses },
-        { "工作紀錄", Page::Work }, { "迷你終端機", Page::Terminal }, { "設定", Page::Settings }, { "說明", Page::Help }, { "新增帳號", Page::AddAccount } };
+        { "工作紀錄", Page::Work }, { "迷你終端機", Page::Terminal }, { "設定", Page::Settings }, { "說明", Page::Help }, { "新增帳號", Page::AddAccount }, { "小遊戲", Page::Games } };
     for (const auto &pg : pages) { const Page page = pg.p; add(QString::fromUtf8(pg.n), QStringLiteral("袖珍頁面"), [this, page] { go(page); }); }
     add(QStringLiteral("更新報表"), QStringLiteral("動作"), [this] { b->refreshReports(); });
     for (const char *f : { "txt", "csv", "json" }) add(QStringLiteral("匯出報表 %1").arg(QString::fromLatin1(f).toUpper()), QStringLiteral("動作"), [this, fmt = QString::fromLatin1(f)] { b->exportReport(fmt); });
@@ -1281,6 +1287,7 @@ void PetDash::pageTerminal() {
 // ───────────────────────── 設定 ─────────────────────────
 void PetDash::pageSettings() {
     const QVariantMap set = b->settings();
+    updateBlock(true);
     label(QStringLiteral("一般"));
     toggleRow(QStringLiteral("深色模式"), b->property("dark").toBool(), [this] {
         b->setScheme(b->property("seed"), b->property("variant"), !b->property("dark").toBool(), b->property("contrast"));
@@ -1355,5 +1362,110 @@ void PetDash::pageHelp() {
     for (const auto &t : tips) {
         m_y += text(QString::fromUtf8(t.h), kPad, kInner, 13, kAccent, true) + 2;
         m_y += text(QString::fromUtf8(t.t), kPad, kInner, 12, kInk) + 10;
+    }
+}
+
+// ───────────────────────── 小遊戲 ─────────────────────────
+// 更新區塊：有新版時放在首頁最上面，設定頁一律顯示。點一下就下載、驗證、關閉、換檔、重新開啟。
+void PetDash::updateBlock(bool always) {
+    AppUpdater *u = AppUpdater::instance();
+    if (!u) return;
+    const QString st = u->state();
+    const bool news = st == "available" || st == "ready" || st == "downloading" || st == "applying" || st == "blocked";
+    if (!news && !always && !(st == "error" && !u->error().isEmpty())) return;
+    label(QStringLiteral("更新"), QStringLiteral("目前 v") + u->current());
+    if (st == "available") {
+        m_y += text(QStringLiteral("有新版本 v%1（約 %2 MB）").arg(u->latest()).arg(u->sizeMB(), 0, 'f', 1), kPad, kInner, 13, kInk, true);
+        button(QRect(kPad, m_y, kInner, 32), QStringLiteral("下載並更新"), [u] { u->updateNow(); }, true);
+        m_y += 40;
+    } else if (st == "downloading") {
+        m_y += text(QStringLiteral("下載並驗證中 %1%").arg(int(u->progress() * 100)), kPad, kInner, 13, kInk, true);
+        bar(QRect(kPad, m_y, kInner, 8), u->progress(), kAccent);
+        m_y += 16;
+    } else if (st == "ready") {
+        m_y += text(QStringLiteral("v%1 已下載並通過驗證。").arg(u->latest()), kPad, kInner, 13, kInk, true);
+        button(QRect(kPad, m_y, kInner, 32), QStringLiteral("立即更新並重新開啟"), [u] { u->updateNow(); }, true);
+        m_y += 40;
+    } else if (st == "applying") {
+        m_y += text(QStringLiteral("正在換檔，應用程式會自動重新開啟…"), kPad, kInner, 13, kInk, true);
+    } else if (st == "blocked") {
+        m_y += text(QStringLiteral("有新版本 v%1，但不能自動更新：%2").arg(u->latest(), u->error()), kPad, kInner, 12, kMuted);
+        button(QRect(kPad, m_y, kInner, 28), QStringLiteral("開啟下載頁"), [u] { u->openPage(); });
+        m_y += 36;
+    } else {
+        if (st == "error") m_y += text(u->error(), kPad, kInner, 12, kBad);
+        else if (st == "uptodate") m_y += text(QStringLiteral("已經是最新版。"), kPad, kInner, 12, kMuted);
+        else if (st == "checking") m_y += text(QStringLiteral("檢查中…"), kPad, kInner, 12, kMuted);
+        if (always) {
+            button(QRect(kPad, m_y, kInner, 28), QStringLiteral("檢查更新"), [u] { if (!u->busy()) u->check(true); });
+            m_y += 36;
+        }
+    }
+    rule();
+}
+
+void PetDash::pageGames() {
+    PetGame *g = m_pet->m_game;
+    label(QStringLiteral("累積積分"), QString::number(g->points()));
+    m_y += text(QStringLiteral("最佳　投籃 %1 · 足球 %2 · 羽球 %3").arg(g->best(PetGame::Sport::Basket)).arg(g->best(PetGame::Sport::Soccer)).arg(g->best(PetGame::Sport::Badminton)), kPad, kInner, 12, kMuted);
+    m_y += 4;
+    rule();
+    if (g->active()) {
+        m_y += text(QStringLiteral("%1 進行中　剩 %2 秒　分數 %3").arg(PetGame::sportName(g->sport())).arg(g->remaining()).arg(g->score()), kPad, kInner, 13, kInk, true);
+        m_y += 4;
+        button(QRect(kPad, m_y, kInner, 30), QStringLiteral("結束這一局"), [g] { g->stop(); });
+        m_y += 38;
+    } else {
+        m_y += text(QStringLiteral("單人 60 秒。把寵物抓起來，快速拖一下再放開，把牠甩出去：投籃進框 +2（遠投 +3）、足球進球門 +1、羽球過網 +1（來回連擊加分）。"), kPad, kInner, 12, kMuted);
+        m_y += 6;
+        const int bw = (kInner - 12) / 3;
+        int i = 0;
+        for (auto s : { PetGame::Sport::Basket, PetGame::Sport::Soccer, PetGame::Sport::Badminton })
+            button(QRect(kPad + i++ * (bw + 6), m_y, bw, 32), PetGame::sportName(s), [g, s] { g->start(s); }, true);
+        m_y += 40;
+    }
+    rule();
+    label(QStringLiteral("多人連線（同一個區域網路）"));
+    auto boardLines = [&] {
+        auto rows = g->board();
+        std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+        for (int i = 0; i < rows.size(); ++i) {
+            line(QStringLiteral("%1. %2").arg(i + 1).arg(rows[i].first), kPad, kInner - 60, 13, kInk);
+            line(QString::number(rows[i].second), kPad, kInner, 13, kAccent, true, Qt::AlignRight);
+            m_y += 20;
+        }
+    };
+    if (g->hosting()) {
+        const QStringList ips = g->localAddresses();
+        m_y += text(QStringLiteral("把這個位址告訴朋友：%1").arg(ips.isEmpty() ? QStringLiteral("（找不到區網位址）") : ips.join(QStringLiteral("、"))), kPad, kInner, 13, kInk, true);
+        m_y += text(QStringLiteral("已加入 %1 人。第一次主持時 Windows 防火牆會詢問，請選「私人網路」。").arg(g->peers()), kPad, kInner, 12, kMuted);
+        m_y += 4;
+        boardLines();
+        m_y += 4;
+        const int bw = (kInner - 12) / 3;
+        int i = 0;
+        for (auto s : { PetGame::Sport::Basket, PetGame::Sport::Soccer, PetGame::Sport::Badminton })
+            button(QRect(kPad + i++ * (bw + 6), m_y, bw, 30), QStringLiteral("開賽 ") + PetGame::sportName(s), [g, s] { if (!g->active()) g->startMatch(s); }, true);
+        m_y += 36;
+        button(QRect(kPad, m_y, kInner, 28), QStringLiteral("結束主持"), [g] { g->leave(); });
+        m_y += 36;
+    } else if (g->joined() || g->joining()) {
+        m_y += text(g->netStatus(), kPad, kInner, 13, kInk);
+        m_y += 4;
+        boardLines();
+        m_y += 4;
+        button(QRect(kPad, m_y, kInner, 28), QStringLiteral("離開"), [g] { g->leave(); });
+        m_y += 36;
+    } else {
+        m_y += text(QStringLiteral("一人主持、其他人輸入主持人的位址加入，同一局比誰分數高。"), kPad, kInner, 12, kMuted);
+        m_y += 6;
+        button(QRect(kPad, m_y, kInner, 30), QStringLiteral("主持一場"), [g] { g->host(); }, true);
+        m_y += 38;
+        edit(0, QRect(kPad, m_y, kInner - 78, 32), QStringLiteral("主持人位址，例如 192.168.1.5"));
+        auto join = [this, g] { g->joinHost(m_in[0]->text()); };
+        button(QRect(kPad + kInner - 70, m_y, 70, 32), QStringLiteral("加入"), join);
+        m_enter[0] = join;
+        m_y += 40;
+        if (!g->netStatus().isEmpty()) m_y += text(g->netStatus(), kPad, kInner, 12, kBad);
     }
 }

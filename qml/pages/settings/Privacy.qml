@@ -267,6 +267,75 @@ Column {
         }
     }
 
+    // 更新
+    Rectangle {
+        width: parent.width; height: upCol.implicitHeight + 32
+        radius: M3.rLg
+        color: M3.alpha(M3.c.surfaceContainerHigh, 0.6)
+        border.width: 1; border.color: M3.alpha(M3.c.outlineVariant, 0.35)
+        readonly property string st: Updater.state
+        Column {
+            id: upCol
+            x: 20; y: 16; width: parent.width - 40; spacing: 10
+            Row {
+                spacing: 12
+                Rectangle {
+                    width: 42; height: 42; radius: 14; color: M3.c.primaryContainer
+                    Icon { anchors.centerIn: parent; name: "system_update"; size: 22; fill: 1; color: M3.c.onPrimaryContainer }
+                }
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter; spacing: 2
+                    Text {
+                        color: M3.c.onSurface; font.pixelSize: M3.tBody; font.weight: Font.Medium
+                        text: parent.parent.parent.parent.st === "available" || parent.parent.parent.parent.st === "ready" ? "有新版本 v" + Updater.latest
+                            : parent.parent.parent.parent.st === "blocked" ? "有新版本 v" + Updater.latest + "（不能自動更新）"
+                            : parent.parent.parent.parent.st === "checking" ? "檢查更新中…"
+                            : parent.parent.parent.parent.st === "downloading" ? "下載並驗證中 " + Math.round(Updater.progress * 100) + "%"
+                            : parent.parent.parent.parent.st === "applying" ? "正在換檔，會自動重新開啟…"
+                            : parent.parent.parent.parent.st === "uptodate" ? "已經是最新版" : "更新"
+                    }
+                    Text {
+                        color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro
+                        text: "目前版本 v" + (Updater.current || "?") + (Updater.error ? "　" + Updater.error : "")
+                        wrapMode: Text.Wrap; width: upCol.width - 60
+                    }
+                }
+            }
+            Text {
+                visible: (Updater.state === "available" || Updater.state === "ready") && Updater.notes.length > 0
+                width: parent.width; wrapMode: Text.Wrap; maximumLineCount: 6; elide: Text.ElideRight
+                color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro; text: Updater.notes
+            }
+            ProgressBar { visible: Updater.state === "downloading"; width: parent.width; value: Updater.progress }
+            Row {
+                spacing: 8
+                Btn {
+                    visible: Updater.state === "available" || Updater.state === "ready"
+                    text: Updater.state === "ready" ? "立即更新並重新開啟" : "下載並更新"; icon: "download"
+                    onClicked: Updater.updateNow()
+                }
+                Btn {
+                    visible: Updater.state === "blocked"; kind: "tonal"; text: "開啟下載頁"; icon: "open_in_new"
+                    onClicked: Updater.openPage()
+                }
+                Btn {
+                    visible: !Updater.busy && Updater.state !== "available" && Updater.state !== "ready"
+                    kind: "tonal"; text: "檢查更新"; icon: "refresh"
+                    onClicked: Updater.check(true)
+                }
+            }
+            Row {
+                spacing: 10
+                Toggle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    checked: Backend.settings.updateCheck !== false
+                    onToggled: Backend.updateSetting("updateCheck", !(Backend.settings.updateCheck !== false))
+                }
+                Text { anchors.verticalCenter: parent.verticalCenter; text: "啟動時自動檢查更新"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
+            }
+        }
+    }
+
     // 關於
     Rectangle {
         width: parent.width; height: 96
@@ -282,7 +351,7 @@ Column {
             Column {
                 anchors.verticalCenter: parent.verticalCenter; spacing: 2
                 Text { text: "cool · 學習工作台"; color: M3.c.onSurface; font.pixelSize: M3.tBody; font.weight: Font.Medium }
-                Text { text: "C++ + Qt Quick · Material 3 · 版本 1.1.0"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
+                Text { text: "C++ + Qt Quick · Material 3 · 版本 " + (Updater.current || "1.1.0"); color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
             }
         }
         Text {

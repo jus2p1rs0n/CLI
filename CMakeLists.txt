@@ -18,6 +18,8 @@ add_executable(coolqml WIN32
     window_host.cpp
     deskpet.cpp
     petdash.cpp
+    petgame.cpp
+    appupdater.cpp
 )
 target_link_libraries(coolqml PRIVATE
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick

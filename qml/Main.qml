@@ -110,6 +110,12 @@ Window {
     }
 
     Connections {
+        target: Updater
+        function onToast(text) { win.toastWith(text, text.indexOf("失敗") >= 0 ? "error" : "check_circle") }
+        function onFound(v) { win.toastWith("有新版本 v" + v + "，到「設定 → 隱私與安全」即可更新", "system_update") }
+    }
+
+    Connections {
         target: Backend
         function onToast(text) {
             // 圖示依訊息性質：進行中（…）用沙漏、失敗類用警示，其餘才是打勾——避免「還在登入」看起來像「已完成」

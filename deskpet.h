@@ -36,6 +36,7 @@ private:
 };
 
 class PetDash;
+class PetGame;
 
 class DeskPet : public QWidget {
     Q_OBJECT
@@ -58,6 +59,7 @@ protected:
     void contextMenuEvent(QContextMenuEvent *) override;
 
     friend class PetDash;
+    friend class PetGame;
 private:
     enum class Mode { Idle, Walk, Sit, Sleep, Happy, Grab, Fall, Dizzy };
     QVariant setting(const char *key, const QVariant &fallback) const;
@@ -69,6 +71,7 @@ private:
     QString frameKey() const;
     QRect area() const;              // 寵物目前所在螢幕的可用範圍（不含工作列）
     void buildMenu();
+    void styleMenu();
     void remind();                   // 每分鐘檢查一次要不要提醒
     bool nextReminder(QString *text, int *page, QString *id, bool forced);
     void say(const QString &text, int page);
@@ -108,6 +111,7 @@ private:
     QDateTime m_lastSaid, m_muteUntil, m_focusUntil;
     QTimer m_focus;
     PetDash *m_dash = nullptr;
+    PetGame *m_game = nullptr;
     int m_activeMinutes = 0;
     bool m_toldTray = false, m_held = false, m_heldWasVisible = false;
 };
