@@ -1,23 +1,38 @@
 import QtQuick
 import "."
 
-Rectangle {
+Item {
     id: sw
     property bool checked: false
     signal toggled(bool value)
-    width: 52; height: 32; radius: 16
-    color: checked ? M3.c.primary : M3.c.surfaceContainerHighest
-    border.width: checked ? 0 : 2
-    border.color: M3.c.outline
-    Behavior on color { ColorAnimation { duration: M3.dShort } }
+    implicitWidth: 52; implicitHeight: 30
+    width: 52; height: 30
+    activeFocusOnTab: true
+    function flip() { sw.toggled(!sw.checked) }      // 開關只負責通知；狀態由外面的設定決定，才不會跟設定脫節
+    Keys.onSpacePressed: flip()
+    Rectangle {
+        anchors.fill: parent; radius: height / 2
+        color: M3.wellHi
+        Rectangle {
+            anchors.fill: parent; radius: height / 2
+            opacity: sw.checked ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: M3.dMed } }
+            gradient: Gradient { GradientStop { position: 0; color: M3.dropA } GradientStop { position: 1; color: M3.dropB } }
+        }
+    }
     Rectangle {
         id: knob
-        anchors.verticalCenter: parent.verticalCenter
-        width: sw.checked ? 24 : (hit.pressed ? 28 : 16); height: width; radius: width / 2
-        x: sw.checked ? parent.width - width - 4 : (hit.pressed ? 2 : 8)
-        color: sw.checked ? M3.c.onPrimary : M3.c.outline
-        Behavior on x { NumberAnimation { duration: M3.dMed; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.spring } }
-        Behavior on width { NumberAnimation { duration: M3.dMed; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.spring } }
+        readonly property real at: sw.checked ? sw.width - 26 : 4
+        property real a: at
+        property real b: at + 22
+        Behavior on a { NumberAnimation { duration: sw.checked ? M3.dLong * 0.8 : M3.dMed * 0.7; easing.type: Easing.OutCubic } }
+        Behavior on b { NumberAnimation { duration: sw.checked ? M3.dMed * 0.7 : M3.dLong * 0.8; easing.type: Easing.OutCubic } }
+        x: a - (hit.pressed && sw.checked ? 4 : 0); width: b - a + (hit.pressed ? 4 : 0)
+        height: 22 - Math.min(5, Math.max(0, b - a - 22) * 0.25)
+        y: (sw.height - height) / 2; radius: height / 2
+        color: sw.checked ? M3.accentInk : (M3.dark ? M3.dim : M3.sheet)
+        Behavior on color { ColorAnimation { duration: M3.dMed } }
     }
-    StateLayer { id: hit; anchors.fill: parent; radius: parent.radius; onClicked: { sw.checked = !sw.checked; sw.toggled(sw.checked) } }
+    StateLayer { id: hit; anchors.fill: parent; radius: height / 2; onClicked: sw.flip() }
+    FocusRing {}
 }

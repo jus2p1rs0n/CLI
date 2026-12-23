@@ -1,650 +1,278 @@
 import QtQuick
 import QtQuick.Window
-import QtQuick.Controls
 import Cool 1.0
 import "components"
 import "pages"
+import "chrome"
 
 Window {
     id: win
-    width: 1440; height: 900; minimumWidth: 1060; minimumHeight: 700
-    visible: true
+    width: 1366; height: 860; minimumWidth: 1060; minimumHeight: 640
     title: "cool · 學習工作台"
-    color: M3.c.surface
-    Behavior on color { ColorAnimation { duration: M3.dLong } }
+    color: M3.ground
 
-    // 啟動頁面只在啟動時決定一次（不能做成綁定：換頁會寫入 lastPage → 設定變動 → 綁定重算，形成迴圈）
-    property int page: 0
-    function initialPage() {
-        var s = Backend.settings
-        if (s.restoreSession !== false && (s.lastPage || 0) > 0)
-            return Math.min(6, Math.max(0, s.lastPage))
-        return Math.max(0, Math.min(6, s.startPage || 0))
-    }
+    // ───────── 狀態 ─────────
+    property int page: initialPage()                 // 一開始就是要看的那一頁，不會先建首頁再換過去
+    property int lastPage: page
     property string settingsSection: ""
-    property bool termOpen: Backend.settings.terminalAutoOpen === true
+    property bool termOpen: false
     property bool launcherOpen: false
     property string toastText: ""
+    property string toastShown: ""                   // 收起動畫期間仍要看得到剛才的字
     property string toastIcon: "check_circle"
-    property int termHeight: 340
+    property int termHeight: 320
     property int termWidth: 520
+    property bool locked: false
+    property int lockAfter: 10
+    property string unlockError: ""
     readonly property bool termSide: Backend.settings.terminalDock === "right"
-
-    // 內嵌終端：抽屜打開時若還沒有任何分頁，直接在裡面開一個真正的 shell（並自動執行 cool.py）
-    onTermOpenChanged: if (termOpen && Backend.terminalCount === 0) Backend.startTerminal(Backend.defaultTerminal)
-    Component.onCompleted: {
-        if (Backend.settings.tourSeen !== true) tour.open()          // 第一次使用：自動打開使用導覽
-        page = initialPage()
-        if (termOpen && Backend.terminalCount === 0) Backend.startTerminal(Backend.defaultTerminal)
-    }
-    Connections {
-        target: Backend
-        function onTerminalRequested() { win.termOpen = true }
-    }
-
-    // 側邊欄：滑過展開（設定頁可切換）
-    readonly property bool railExpanded: Backend.settings.sidebarMode === "hover"
-                                        && Backend.settings.showNavLabels !== false
-                                        && railHover.hovered && !win.launcherOpen
-    readonly property int railWidth: railExpanded ? 212 : 84
-
-    onPageChanged: if (Backend.settings.restoreSession !== false) Backend.updateSetting("lastPage", page)
-
+    readonly property bool navLabels: Backend.settings.showNavLabels !== false
+    readonly property bool navHoverOnly: Backend.settings.sidebarMode === "hover"
+    readonly property bool statusOn: Backend.settings.showStatusBar !== false
     readonly property var nav: [
-        { label: "工作台", icon: "space_dashboard", sub: "今天的學習狀態、12 個月趨勢與最近活動" },
-        { label: "帳號", icon: "group", sub: "管理 Cool English 帳號、Cookie 與登入方式" },
-        { label: "課程", icon: "menu_book", sub: "整理課程網址，用指定帳號開啟" },
-        { label: "報表", icon: "monitoring", sub: "每月學習時間、門檻與匯出" },
-        { label: "網路", icon: "lan", sub: "本程式實際發出的請求、事件與原始數據" },
-        { label: "瀏覽器", icon: "language", sub: "有頭（/show）開出的瀏覽器視窗，由本程式接管與排版" },
-        { label: "設定", icon: "tune", sub: "外觀、終端、工作區、報表、隱私" }
+        { label: "工作台", icon: "space_dashboard" }, { label: "帳號", icon: "group" }, { label: "課程", icon: "menu_book" },
+        { label: "報表", icon: "monitoring" }, { label: "網路", icon: "lan" }, { label: "瀏覽器", icon: "language" }, { label: "設定", icon: "tune" }
     ]
-    readonly property int expiredCount: {
-        var n = 0
-        for (var i = 0; i < Backend.accounts.length; i++)
-            if (Backend.accounts[i].cookie === "expired") n++
-        return n
+    readonly property int expiredCount: Backend.accounts.filter(function (a) { return a.cookie === "expired" }).length
+    readonly property int runningCount: Backend.sessions.filter(function (s) { return s.status === "active" }).length
+    readonly property string themeName: {
+        for (var i = 0; i < Backend.themes.length; i++) if (Backend.themes[i].id === Backend.settings.themeId) return Backend.themes[i].name || Backend.themes[i].label || Backend.themes[i].id
+        return "自訂配色"
     }
-    readonly property int runningCount: {
-        var n = 0
-        for (var i = 0; i < Backend.sessions.length; i++)
-            if (Backend.sessions[i].status === "active") n++
-        return n
+    property string clock: ""
+    function readClock() { clock = Backend.settings.hour24 === false ? Qt.formatTime(new Date(), "hh:mm AP") : Qt.formatTime(new Date(), "hh:mm") }
+    Timer { interval: 5000; running: true; repeat: true; triggeredOnStart: true; onTriggered: win.readClock() }
+    Connections { target: Backend; function onSettingsChanged() { win.readClock() } }
+
+    signal hiddenToTray()
+    signal wantsAttention()                          // 視窗收著，但有東西非看不可（例如開出瀏覽器）
+
+    // ───────── 動作 ─────────
+    function go(i) { page = i; launcherOpen = false }
+    function ask(i, what) {                          // 到某一頁並直接做一件事，例如打開新增表單
+        go(i)
+        var it = slots.itemAt(i).item
+        if (it && it.act) it.act(what)
+    }
+    function toastWith(t, icon) { toastIcon = icon; toastText = t; toastShown = t; toastTimer.restart() }
+    function toast(t) { toastWith(t, iconFor(t)) }
+    // 圖示依訊息性質：出問題用警示、還在做用沙漏、要你先做別的用說明，真的做完才打勾
+    function iconFor(t) {
+        if (/失敗|失效|無法|找不到|不存在|錯誤|拒絕/.test(t)) return "error"
+        if (/正在|請稍候|…$/.test(t)) return "hourglass_top"
+        if (/成功/.test(t)) return "check_circle"
+        return !/請|沒有|不|已經|已被/.test(t) && /已|完成$|有效$/.test(t) ? "check_circle" : "info"
+    }
+    function toggleDark() { Backend.setScheme(Backend.seed, Backend.variant, !Backend.dark, Backend.contrast) }
+    function openTour() { tour.open() }
+    property bool big: false                         // 收起來之前是不是放大的；show() 會把放大的視窗變回小的，所以自己記
+    onVisibilityChanged: (now) => { if (now === Window.Maximized || now === Window.Windowed) big = now === Window.Maximized }
+    function showFull() {                            // 從寵物或系統匣叫出完整視窗
+        if (visibility === Window.Hidden || visibility === Window.Minimized) { if (big) showMaximized(); else showNormal() }
+        raise(); requestActivate()
+    }
+    function unlockWith(text) {
+        if (Backend.hasUnlockPassword() && !Backend.verifyUnlock(text)) { unlockError = "密碼不正確，請再試一次"; return false }
+        locked = false; unlockError = ""
+        Backend.resetIdle()
+        toastWith("已解除鎖定", "lock_open")
+        return true
+    }
+    function initialPage() {
+        var s = Backend.settings
+        if (s.restoreSession !== false && (s.lastPage || 0) > 0) return Math.min(6, Math.max(0, s.lastPage))
+        return Math.max(0, Math.min(6, s.startPage || 0))
     }
 
+    // ───────── 視窗大小：記得上次的位置；螢幕不夠高就直接放到最大 ─────────
+    function place() {
+        var s = Backend.settings, a = Shell.workArea(win)
+        var keep = s.rememberWindow !== false && s.windowWidth > 0
+        var w = Math.min(keep ? s.windowWidth : 1440, a.width - 24), h = Math.min(keep ? s.windowHeight : 900, a.height - 24)
+        width = Math.max(minimumWidth, w); height = Math.max(minimumHeight, h)
+        x = keep ? Math.max(a.x, Math.min(a.x + a.width - width, s.windowX)) : a.x + (a.width - width) / 2
+        y = keep ? Math.max(a.y, Math.min(a.y + a.height - height, s.windowY)) : a.y + (a.height - height) / 2
+        if (keep && s.windowMaximized !== undefined ? s.windowMaximized === true : a.height < 820) showMaximized()
+        else show()
+    }
+    function keepPlace() {
+        if (visibility === Window.Hidden || visibility === Window.Minimized) return
+        Backend.updateSetting("windowMaximized", visibility === Window.Maximized)
+        if (visibility === Window.Windowed) Backend.saveWindowGeometry(width, height, x, y)
+    }
+
+    Component.onCompleted: {
+        M3.backdrop = back
+        M3.overlay = overlay
+        Shell.adopt(win, 62)
+        page = page; lastPage = page                 // 之後只由導覽改變，不再跟著設定跑
+        place()
+        termOpen = Backend.settings.terminalAutoOpen === true
+        if (Backend.settings.tourSeen !== true) tour.open()          // 第一次使用：自動打開使用導覽
+    }
     onClosing: function (close) {
-        Backend.saveWindowGeometry(width, height, x, y)
+        keepPlace()
         if (Backend.settings.closeToTray !== false && Backend.trayAvailable) {
             close.accepted = false
             win.hide()
             win.hiddenToTray()
-        }
+        } else Backend.quitApp()                     // 桌面寵物也算一個視窗，只關這一個的話程式會留著
     }
-    signal hiddenToTray()
-    signal wantsAttention()          // 視窗收著，但有東西非看不可（例如開出瀏覽器）
+    readonly property color edgeColor: M3.mix(M3.ground, M3.ink, M3.dark ? 0.22 : 0.16)
+    onEdgeColorChanged: Shell.tint(edgeColor, M3.dark)
+    Connections { target: Shell; function onFramedChanged() { Shell.tint(win.edgeColor, M3.dark) } }
 
-    // 從寵物或系統匣叫出完整視窗
-    function showFull() {
-        if (visibility === Window.Minimized) showNormal()
-        show(); raise(); requestActivate()
-    }
-    function openTour() { tour.open() }
-
-    // 閒置自動鎖定
-    property bool locked: false
-    property int lockAfter: 10
-    property string unlockError: ""
-
-    function unlockNow() {
-        if (Backend.hasUnlockPassword() && !Backend.verifyUnlock(unlockField.text)) {
-            win.unlockError = "密碼不正確，請再試一次"
-            unlockField.text = ""
-            unlockField.forceInput()
-            return
-        }
-        win.locked = false
-        win.unlockError = ""
-        unlockField.text = ""
-        Backend.resetIdle()
-        win.toast("已解除鎖定")
+    // 內嵌終端：打開時若還沒有任何分頁，直接開一個真正的 shell（並自動執行 cool.py）
+    onTermOpenChanged: if (termOpen && Backend.terminalCount === 0) Backend.startTerminal(Backend.defaultTerminal)
+    function keepPage() { if (Backend.settings.restoreSession !== false && Backend.settings.lastPage !== page) Backend.updateSetting("lastPage", page) }
+    Timer { id: pageTimer; interval: 900; onTriggered: win.keepPage() }          // 等換頁動畫跑完再寫檔
+    Connections { target: Application; function onAboutToQuit() { win.keepPage(); win.keepPlace() } }      // 從系統匣結束時不會經過 onClosing
+    onPageChanged: {
+        pageTimer.restart()
+        pool.shift = (page % 2) + page / 12
+        Qt.callLater(function () { win.lastPage = win.page })
     }
 
     Connections {
         target: Updater
-        function onToast(text) { win.toastWith(text, text.indexOf("失敗") >= 0 ? "error" : "check_circle") }
-        function onFound(v) { win.toastWith("有新版本 v" + v + "，到「設定 → 隱私與安全」即可更新", "system_update") }
+        function onToast(text) { win.toast(text) }
+        function onFound(v) { win.toastWith("有新版本 v" + v + "，到「設定、隱私與更新」就能更新", "system_update") }
     }
-
     Connections {
         target: Backend
-        function onToast(text) {
-            // 圖示依訊息性質：進行中（…）用沙漏、失敗類用警示，其餘才是打勾——避免「還在登入」看起來像「已完成」
-            var icon = "check_circle"
-            if (text.indexOf("…") >= 0 || text.indexOf("...") >= 0) icon = "hourglass_top"
-            else if (/失敗|無法|找不到|錯誤|沒有取得|不可|請先/.test(text)) icon = "error"
-            win.toastWith(text, icon)
-        }
+        function onTerminalRequested() { win.termOpen = true }
+        function onToast(text) { win.toast(text) }
         function onSessionOpened(sid, live) { if (live) win.go(4) }
-        function onLockRequested(minutes) {
-            win.lockAfter = minutes
-            win.unlockError = ""
-            win.locked = true
-        }
+        function onLockRequested(minutes) { win.lockAfter = minutes; win.unlockError = ""; win.locked = true }
     }
 
-    function go(i) { page = i; launcherOpen = false }
-    function toast(t) { toastText = t; toastTimer.restart() }
-    function toastWith(t, icon) { toastIcon = icon; toast(t) }
-
-    FontLoader { source: "../assets/fonts/MaterialSymbolsRounded.ttf" }
+    Binding { target: M3; property: "dock"; value: win.termOpen && !win.termSide ? drawer.height + 8 : 0 }
     Shortcut { sequence: "F1"; enabled: !win.locked; onActivated: tour.open() }
-    Shortcut { sequence: "Ctrl+K"; onActivated: win.launcherOpen = !win.launcherOpen }
-    Shortcut { sequence: "Ctrl+`"; onActivated: win.termOpen = !win.termOpen }
-    Shortcut { sequence: "Escape"; enabled: win.launcherOpen; onActivated: { win.launcherOpen = false } }
+    Shortcut { sequence: "Ctrl+K"; enabled: !win.locked; onActivated: win.launcherOpen = !win.launcherOpen }
+    Shortcut { sequence: "Ctrl+`"; enabled: !win.locked; onActivated: win.termOpen = !win.termOpen }
+    Shortcut { sequence: "Escape"; enabled: win.launcherOpen; onActivated: win.launcherOpen = false }
     Timer { id: toastTimer; interval: 2800; onTriggered: win.toastText = "" }
+    // 程式開好之後在背景先編譯這些頁面，第一次點過去才不會頓一下（main.cpp 會讀）
+    readonly property list<string> preload: ["pages/Dash.qml", "pages/Accounts.qml", "pages/Courses.qml", "pages/Reports.qml", "pages/Network.qml", "pages/Browser.qml", "pages/Settings.qml", "pages/settings/Appearance.qml"]
 
-    // ───────── 左側邊框（導覽列）─────────
+    // ───────── 內容層（玻璃會模糊這一層）─────────
     Item {
-        id: rail
-        x: 0; y: 0; width: win.railWidth; height: parent.height
-        z: 2  // 讓收合時的滑過提示能蓋在內容區上
-        Behavior on width { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.standard } }
-
-        HoverHandler { id: railHover }
-
-        Rectangle {
-            id: brand
-            x: 18; y: 22; width: 48; height: 48; radius: win.launcherOpen ? 16 : 24
-            color: M3.c.primaryContainer
-            Behavior on radius { NumberAnimation { duration: M3.dMed; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.spring } }
-            Icon { anchors.centerIn: parent; name: "bolt"; fill: 1; size: 26; color: M3.c.onPrimaryContainer }
-            StateLayer { anchors.fill: parent; radius: parent.radius; color: M3.c.onPrimaryContainer; onClicked: win.launcherOpen = !win.launcherOpen }
-        }
-
-        // 目前頁面指示膠囊
-        Rectangle {
-            id: pill
-            x: 18; width: 48; height: 48; radius: 16
-            y: 94 + win.page * 54
-            color: M3.c.secondaryContainer
-            Behavior on y { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.spring } }
-            Behavior on color { ColorAnimation { duration: M3.dMed } }
-        }
-
-        Repeater {
-            model: win.nav.length
-            delegate: Item {
-                x: 18; y: 94 + index * 54; width: 48; height: 48
-                Icon {
-                    anchors.centerIn: parent
-                    name: win.nav[index].icon
-                    fill: win.page === index ? 1 : 0
-                    size: 24
-                    color: win.page === index ? M3.c.onSecondaryContainer : M3.c.onSurfaceVariant
-                }
-                // 頁碼小點：顯示未讀狀態
-                Rectangle {
-                    visible: (index === 1 && win.expiredCount > 0) || (index === 4 && win.runningCount > 0)
-                    x: 37; y: 6; width: 8; height: 8; radius: 4
-                    color: index === 1 ? M3.c.error : M3.c.success
-                    border.width: 1.5; border.color: M3.c.surface
-                }
-                StateLayer { id: navHit; anchors.fill: parent; radius: 16; onClicked: win.go(index) }
-                Text {
-                    x: 56; anchors.verticalCenter: parent.verticalCenter
-                    text: win.nav[index].label
-                    color: win.page === index ? M3.c.onSecondaryContainer : M3.c.onSurfaceVariant
-                    font.pixelSize: M3.tLabel; font.weight: win.page === index ? Font.DemiBold : Font.Medium
-                    opacity: win.railExpanded ? 1 : 0
-                    visible: opacity > 0.01
-                    Behavior on opacity { NumberAnimation { duration: M3.dMed } }
-                }
-                Rectangle {
-                    x: 56; anchors.verticalCenter: parent.verticalCenter
-                    height: 32; width: tip.implicitWidth + 24; radius: 10
-                    color: M3.c.inverseSurface
-                    opacity: navHit.containsMouse && !win.railExpanded ? 1 : 0; visible: opacity > 0.01
-                    scale: navHit.containsMouse ? 1 : 0.8; transformOrigin: Item.Left
-                    z: 20
-                    Behavior on opacity { NumberAnimation { duration: M3.dShort } }
-                    Behavior on scale { NumberAnimation { duration: M3.dMed; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.spring } }
-                    Text { id: tip; anchors.centerIn: parent; text: win.nav[index].label; color: M3.c.inverseOnSurface; font.pixelSize: M3.tLabel; font.weight: Font.DemiBold }
-                }
-            }
-        }
-
-        Column {
-            x: 18; anchors.bottom: parent.bottom; anchors.bottomMargin: 18; spacing: 10
-            Rectangle {
-                width: 48; height: 48; radius: 16; color: win.termOpen ? M3.c.tertiaryContainer : "transparent"
-                Behavior on color { ColorAnimation { duration: M3.dMed } }
-                Icon { anchors.centerIn: parent; name: "terminal"; size: 23; color: win.termOpen ? M3.c.onTertiaryContainer : M3.c.onSurfaceVariant }
-                StateLayer { anchors.fill: parent; radius: 16; onClicked: win.termOpen = !win.termOpen }
-            }
-            Rectangle {
-                width: 48; height: 48; radius: 24; color: M3.c.surfaceContainerHigh
-                Icon { anchors.centerIn: parent; name: Backend.dark ? "dark_mode" : "light_mode"; fill: 1; size: 21; color: M3.c.primary }
-                StateLayer { anchors.fill: parent; radius: 24; onClicked: Backend.setScheme(Backend.seed, Backend.variant, !Backend.dark, Backend.contrast) }
-            }
-            AvatarView {
-                width: 48; height: 48; radius: 24
-                source: Backend.accounts.length > 0
-                        ? (Backend.accounts[Backend.selected] || Backend.accounts[0]).avatar : ""
-                name: Backend.accounts.length > 0
-                      ? (Backend.accounts[Backend.selected] || Backend.accounts[0]).name : "?"
-                tint: M3.c.primaryContainer
-                onTint: M3.c.onPrimaryContainer
-                StateLayer { anchors.fill: parent; radius: 24; onClicked: win.go(1) }
-            }
-        }
-    }
-
-    // ───────── 內容「螢幕」─────────
-    Rectangle {
-        id: screen
-        x: win.railWidth; y: 10; width: parent.width - win.railWidth - 10; height: parent.height - 20
-        Behavior on x { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.standard } }
-        Behavior on width { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.standard } }
-        radius: 30
-        color: M3.c.surfaceContainerLow
-        Behavior on color { ColorAnimation { duration: M3.dLong } }
-        clip: true
-
-        Rectangle {
-            anchors.fill: parent; radius: parent.radius
-            gradient: Gradient {
-                orientation: Gradient.Vertical
-                GradientStop { position: 0.0; color: M3.alpha(M3.c.primaryContainer, 0.42) }
-                GradientStop { position: 0.32; color: M3.alpha(M3.c.primaryContainer, 0) }
-            }
-        }
-
-        // 頂部：頁面標題 + 狀態 + 指令列
-        Item {
-            id: top
-            x: 32; y: 16; width: parent.width - 64; height: 68
-
-            Column {
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 2
-                Row {
-                    spacing: 8
-                    Text {
-                        text: "COOL"; color: M3.c.primary
-                        font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 2
-                    }
-                    Rectangle { width: 4; height: 4; radius: 2; color: M3.c.outline; anchors.verticalCenter: parent.verticalCenter }
-                    Text {
-                        text: win.page === 0 ? "YOUR LEARNING WORKSPACE" : win.nav[win.page].label.toUpperCase()
-                        color: M3.c.onSurfaceVariant
-                        font.pixelSize: 10; font.weight: Font.DemiBold; font.letterSpacing: 1.4
-                    }
-                }
-                Row {
-                    spacing: 10
-                    Text {
-                        text: win.nav[win.page].label; color: M3.c.onSurface
-                        font.pixelSize: 27; font.weight: Font.Medium
-                    }
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: win.page === 4 && win.runningCount > 0
-                        height: 22; width: runLbl.implicitWidth + 16; radius: 11
-                        color: M3.c.successContainer
-                        Text { id: runLbl; anchors.centerIn: parent; text: win.runningCount + " 執行中"; color: M3.c.success; font.pixelSize: M3.tMicro; font.weight: Font.Bold }
-                    }
-                }
-                Text {
-                    text: win.nav[win.page].sub; color: M3.c.onSurfaceVariant
-                    font.pixelSize: M3.tLabel
-                }
-            }
-
-            Row {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
-
-                Rectangle {
-                    width: 252; height: 42; radius: 21; color: M3.c.surfaceContainerHighest
-                    border.width: 1; border.color: M3.alpha(M3.c.outlineVariant, 0.4)
-                    Icon { x: 14; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 19; color: M3.c.onSurfaceVariant }
-                    Text { x: 42; anchors.verticalCenter: parent.verticalCenter; text: "搜尋頁面、帳號、課程…"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel }
-                    Rectangle {
-                        anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
-                        width: 44; height: 24; radius: 7; color: M3.alpha(M3.c.surface, 0.55)
-                        Text { anchors.centerIn: parent; text: "Ctrl K"; color: M3.c.onSurfaceVariant; font.pixelSize: 10; font.weight: Font.DemiBold }
-                    }
-                    StateLayer { anchors.fill: parent; radius: 21; onClicked: win.launcherOpen = true }
-                }
-
-                IconBtn {
-                    icon: "help"; tip: "使用導覽（F1）"; size: 42
-                    onClicked: tour.open()
-                }
-                IconBtn {
-                    icon: "refresh"; tip: "重新讀取 accounts.json"; size: 42
-                    onClicked: Backend.refresh()
-                }
-                IconBtn {
-                    icon: "notifications"; tip: win.expiredCount > 0 ? win.expiredCount + " 個帳號需要重新登入" : "沒有通知"
-                    size: 42; active: win.expiredCount > 0; danger: win.expiredCount > 0
-                    onClicked: { win.go(1); if (win.expiredCount > 0) win.toast(win.expiredCount + " 個帳號的 Cookie 已過期") }
-                }
-                Item { width: 4; height: 1 }
-                Rectangle {
-                    id: acctChip
-                    width: 172; height: 42; radius: 21; color: M3.c.surfaceContainerHigh
-                    Row {
-                        anchors.centerIn: parent; spacing: 8
-                        AvatarView {
-                            width: 26; height: 26; radius: 13
-                            source: Backend.accounts.length > 0 && Backend.accounts[Backend.selected]
-                                    ? Backend.accounts[Backend.selected].avatar : ""
-                            name: Backend.accounts.length > 0 && Backend.accounts[Backend.selected]
-                                  ? Backend.accounts[Backend.selected].name : "?"
-                            tint: M3.c.secondaryContainer
-                            onTint: M3.c.onSecondaryContainer
-                        }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: Backend.accounts.length > 0 && Backend.accounts[Backend.selected] ? Backend.accounts[Backend.selected].name : "未選擇"
-                            color: M3.c.onSurface; font.pixelSize: M3.tLabel; font.weight: Font.Medium
-                            width: 78; elide: Text.ElideRight
-                        }
-                        Icon {
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: acctMenu.opened ? "expand_less" : "expand_more"; size: 18; color: M3.c.onSurfaceVariant
-                        }
-                    }
-                    StateLayer { anchors.fill: parent; radius: 21; onClicked: { if (acctMenu.opened) acctMenu.close(); else acctMenu.open() } }
-
-                    // 帳號切換選單：不用特地跑到帳號頁
-                    Popup {
-                        id: acctMenu
-                        objectName: "acctMenu"
-                        parent: acctChip
-                        x: acctChip.width - width
-                        y: acctChip.height + 8
-                        width: 320
-                        padding: 8
-                        modal: false
-                        focus: true
-                        closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
-                        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: M3.dShort } }
-                        background: Rectangle {
-                            radius: 18; color: M3.c.surfaceContainerHigh
-                            border.width: 1; border.color: M3.alpha(M3.c.outlineVariant, 0.6)
-                        }
-                        contentItem: Column {
-                            spacing: 2
-                            Text {
-                                x: 8; width: parent.width - 16; height: 24
-                                text: "切換帳號"; color: M3.c.onSurfaceVariant
-                                font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            Text {
-                                visible: Backend.accounts.length === 0
-                                x: 8; width: parent.width - 16; height: 44
-                                text: "尚未連結帳號"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel
-                                verticalAlignment: Text.AlignVCenter
-                            }
-                            Repeater {
-                                model: Backend.accounts
-                                delegate: Rectangle {
-                                    width: parent.width; height: 52; radius: 12
-                                    color: Backend.selected === index ? M3.c.secondaryContainer
-                                         : (rowArea.containsMouse ? M3.c.surfaceContainerHighest : "transparent")
-                                    AvatarView {
-                                        x: 8; width: 34; height: 34; radius: 17
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        source: modelData.avatar; name: modelData.name
-                                        tint: M3.c.surfaceContainerHighest; onTint: M3.c.onSurfaceVariant
-                                    }
-                                    Column {
-                                        x: 52; anchors.verticalCenter: parent.verticalCenter
-                                        width: parent.width - 52 - 52; spacing: 1
-                                        Text {
-                                            text: modelData.name; width: parent.width; elide: Text.ElideRight
-                                            color: Backend.selected === index ? M3.c.onSecondaryContainer : M3.c.onSurface
-                                            font.pixelSize: M3.tBody; font.weight: Font.Medium
-                                        }
-                                        Text {
-                                            text: modelData.email; width: parent.width; elide: Text.ElideRight
-                                            color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro
-                                        }
-                                    }
-                                    Rectangle {
-                                        anchors.right: parent.right; anchors.rightMargin: 38
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: 8; height: 8; radius: 4
-                                        color: modelData.cookie === "valid" ? M3.c.success : modelData.cookie === "expired" ? M3.c.error : M3.c.warning
-                                    }
-                                    Icon {
-                                        visible: Backend.selected === index
-                                        anchors.right: parent.right; anchors.rightMargin: 10
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        name: "check"; size: 18; color: M3.c.onSecondaryContainer
-                                    }
-                                    MouseArea {
-                                        id: rowArea
-                                        anchors.fill: parent; hoverEnabled: true
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: { Backend.select(index); acctMenu.close() }
-                                    }
-                                }
-                            }
-                            Rectangle { width: parent.width; height: 1; color: M3.alpha(M3.c.outlineVariant, 0.5) }
-                            Rectangle {
-                                width: parent.width; height: 40; radius: 12
-                                color: manageArea.containsMouse ? M3.c.surfaceContainerHighest : "transparent"
-                                Row {
-                                    x: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 10
-                                    Icon { name: "manage_accounts"; size: 18; color: M3.c.primary; anchors.verticalCenter: parent.verticalCenter }
-                                    Text { text: "管理帳號／新增帳號"; color: M3.c.primary; font.pixelSize: M3.tLabel; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
-                                }
-                                MouseArea {
-                                    id: manageArea
-                                    anchors.fill: parent; hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: { acctMenu.close(); win.go(1) }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 頁面舞台
+        id: back
+        anchors.fill: parent
+        GraphicsInfo.onApiChanged: M3.gpu = GraphicsInfo.api !== GraphicsInfo.Software && GraphicsInfo.api !== GraphicsInfo.OpenGL && GraphicsInfo.api !== GraphicsInfo.Vulkan
+        Pool { id: pool; anchors.fill: parent; Behavior on shift { NumberAnimation { duration: M3.calm ? 0 : 900; easing.type: Easing.OutCubic } } }
         Item {
             id: stage
-            x: 0; y: 86
-            width: parent.width - (win.termSide && win.termOpen ? drawer.width + 12 : 0)
-            Behavior on width { NumberAnimation { duration: M3.dMed; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.standard } }
-            height: parent.height - 86 - (Backend.settings.showStatusBar !== false ? 36 : 10)
+            width: parent.width - (win.termSide && win.termOpen ? drawer.width + 6 : 0); height: parent.height
+            Behavior on width { NumberAnimation { duration: M3.dMed; easing.type: Easing.OutCubic } }
             Repeater {
-                model: ["pages/Dash.qml", "pages/Accounts.qml", "pages/Courses.qml", "pages/Reports.qml", "pages/Network.qml", "pages/Browser.qml", "pages/Settings.qml"]
+                id: slots
+                model: ["Dash", "Accounts", "Courses", "Reports", "Network", "Browser", "Settings"]
                 delegate: Loader {
+                    id: slot
+                    required property var modelData
+                    required property int index
                     property bool seen: false
                     readonly property bool current: win.page === index
-                    onCurrentChanged: if (current) seen = true
+                    property real enter: current ? 1 : 0
+                    onCurrentChanged: if (current) { seen = true; from = index >= win.lastPage ? 1 : -1 }
+                    property int from: 1
                     onLoaded: {
                         if (item.navigate) item.navigate.connect(win.go)
+                        if (item.ask) item.ask.connect(win.ask)
                         if (item.notify) item.notify.connect(win.toast)
                         if (item.toastWith) item.toastWith.connect(win.toastWith)
                         if (item.openTerminal) item.openTerminal.connect(function () { win.termOpen = true })
                         if (item.host !== undefined) item.host = winHost
                     }
                     Component.onCompleted: if (current) seen = true
-                    source: seen ? modelData : ""
+                    source: seen ? "pages/" + modelData + ".qml" : ""
                     width: stage.width; height: stage.height
-                    opacity: current ? 1 : 0
-                    visible: opacity > 0.01
-                    y: current ? 0 : 22
-                    Behavior on opacity { NumberAnimation { duration: M3.dMed; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.standard } }
-                    Behavior on y { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.emphasized } }
-                }
-            }
-        }
-
-        // 底部狀態列
-        Rectangle {
-            id: status
-            x: 16; width: parent.width - 32
-            height: 30; radius: 10
-            anchors.bottom: parent.bottom; anchors.bottomMargin: 8
-            visible: Backend.settings.showStatusBar !== false
-            color: M3.alpha(M3.c.surfaceContainerHighest, 0.55)
-            Row {
-                anchors.left: parent.left; anchors.leftMargin: 12
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
-                Rectangle {
-                    width: 7; height: 7; radius: 4
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: Backend.accounts.length > 0 && Backend.accounts[Backend.selected] && Backend.accounts[Backend.selected].cookie === "valid" ? M3.c.success
-                         : Backend.accounts.length > 0 && Backend.accounts[Backend.selected] && Backend.accounts[Backend.selected].cookie === "expired" ? M3.c.error : M3.c.warning
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: Backend.accounts.length > 0 && Backend.accounts[Backend.selected]
-                          ? Backend.accounts[Backend.selected].name + " · " + Backend.accounts[Backend.selected].email : "尚未連結帳號"
-                    color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro
-                }
-                Rectangle { width: 1; height: 12; color: M3.c.outlineVariant; anchors.verticalCenter: parent.verticalCenter }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: Backend.accounts.length + " 個帳號 · " + Backend.courses.length + " 個課程網址"
-                    color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro
-                }
-                Rectangle { width: 1; height: 12; color: M3.c.outlineVariant; anchors.verticalCenter: parent.verticalCenter }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: win.termOpen ? "終端機已開啟 · Ctrl ` 關閉" : "cool.py CLI · accounts.json 同步"
-                    color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro
-                }
-            }
-            Row {
-                anchors.right: parent.right; anchors.rightMargin: 12
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
-                Icon { anchors.verticalCenter: parent.verticalCenter; name: "palette"; size: 13; color: M3.c.onSurfaceVariant }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: Backend.settings.themeId + " · " + Backend.variant
-                    color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro
-                }
-                Rectangle { width: 1; height: 12; color: M3.c.outlineVariant; anchors.verticalCenter: parent.verticalCenter }
-                Text {
-                    id: clockText
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: Qt.formatTime(new Date(), "hh:mm")
-                    color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro; font.weight: Font.DemiBold
-                    Timer { interval: 15000; running: true; repeat: true; onTriggered: clockText.text = Qt.formatTime(new Date(), "hh:mm") }
-                }
-            }
-        }
-
-        // 內嵌瀏覽器：有頭（/show）開出的 Edge/Chrome 視窗由這裡接管並排版（顯示在「瀏覽器」頁面的視窗區）。
-        // 這個元件一直存在（不隨頁面載入），所以視窗一開出來就會被接管；不在瀏覽器頁、被遮罩蓋住時會先隱藏。
-        WindowHost {
-            id: winHost
-            objectName: "winHost"
-            readonly property int browserPage: 5
-            x: stage.x + 16
-            y: stage.y + 76
-            width: stage.width - 32
-            height: stage.height - 76 - 12 - (win.termOpen && !win.termSide ? drawer.height + 8 : 0)
-            active: win.page === browserPage && !win.launcherOpen && !win.locked && !tour.shown
-            property int lastCount: 0
-            onCountChanged: {
-                const added = count > lastCount
-                lastCount = count
-                if (count > 0) { win.go(browserPage); win.toast("瀏覽器已嵌入「瀏覽器」頁面") }
-                if (added && !win.visible) win.wantsAttention()
-            }
-        }
-
-        // 終端抽屜
-        Rectangle {
-            id: drawer
-            width: win.termSide ? Math.max(360, Math.min(win.termWidth, parent.width * 0.7)) : parent.width - 40
-            height: win.termSide ? parent.height - 86 - 48 : Math.max(280, Math.min(win.termHeight, parent.height * 0.7))
-            radius: 26
-            x: win.termSide ? (win.termOpen ? parent.width - width - 16 : parent.width + 24) : 20
-            y: win.termSide ? 86 : (win.termOpen ? parent.height - height - 48 : parent.height + 24)
-            visible: win.termSide ? x < parent.width : y < parent.height
-            Behavior on x { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.spring } }
-            color: M3.c.surfaceContainerHigh
-            border.width: 1; border.color: M3.alpha(M3.c.outlineVariant, 0.5)
-            Behavior on y { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.spring } }
-            // 終端抽屜（含 Chromium/xterm）只在需要時才建立：開啟過終端或仍有 shell 在跑才載入，
-            // 沒有任何終端時整個 WebEngine 會被釋放，閒置記憶體明顯較低。
-            // 不用 asynchronous / source 網址：實測那樣會把載入 QtWebEngine 模組的約 1.3 秒凍結挪到「第一次開啟終端機」，
-            // 反而比較糟；維持以型別載入，開啟當下只有約 0.15 秒。
-            Loader {
-                anchors.fill: parent
-                active: win.termOpen || Backend.terminalCount > 0
-                sourceComponent: TermDrawer {
-                    active: win.termOpen
-                    onClose: win.termOpen = false
-                    onResized: function (dy) {
-                        if (win.termSide) win.termWidth = Math.max(360, Math.min(win.width * 0.7, win.termWidth + dy))
-                        else win.termHeight = Math.max(280, Math.min(screen.height - 120, win.termHeight + dy))
-                    }
+                    // 進場：從導覽移動的方向滑進來；離開的頁面立刻淡掉，不會兩頁疊在一起
+                    Behavior on enter { NumberAnimation { duration: slot.current ? M3.dLong : M3.dShort * 0.8; easing.type: Easing.OutCubic } }
+                    opacity: enter
+                    visible: enter > 0.01
+                    x: current ? (1 - enter) * 46 * from : 0
                 }
             }
         }
     }
 
-    // ───────── 指令面板 ─────────
-    Rectangle {
-        anchors.fill: parent; color: M3.c.scrim; opacity: win.launcherOpen ? 0.5 : 0; visible: opacity > 0.01
-        Behavior on opacity { NumberAnimation { duration: M3.dMed } }
-        MouseArea { anchors.fill: parent; onClicked: win.launcherOpen = false }
+    // 內嵌瀏覽器：有頭（/show）開出的 Edge / Chrome 視窗由這裡接管並排版，顯示在「瀏覽器」頁。
+    // 這個元件一直存在，所以視窗一開出來就會被接管；不在瀏覽器頁、被遮罩蓋住時會先隱藏。
+    WindowHost {
+        id: winHost
+        objectName: "winHost"
+        readonly property int browserPage: 5
+        x: M3.edge; y: M3.top + 50 + M3.gap
+        width: stage.width - 2 * M3.edge
+        height: win.height - y - M3.bottom
+        active: win.page === browserPage && !win.launcherOpen && !win.locked && !tour.shown && !topBar.menuOpen
+        property int lastCount: 0
+        onCountChanged: {
+            const added = count > lastCount
+            lastCount = count
+            if (count > 0) { win.go(browserPage); win.toast("瀏覽器已放進「瀏覽器」頁") }
+            if (added && !win.visible) win.wantsAttention()
+        }
     }
+
+    // ───────── 終端機面板 ─────────
+    Item {
+        id: drawer
+        objectName: "termDrawer"
+        width: win.termSide ? Math.max(360, Math.min(win.termWidth, parent.width - 700)) : parent.width - 28
+        height: win.termSide ? parent.height - M3.top - 14 - (win.statusOn ? 36 : 0) : Math.max(260, Math.min(win.termHeight, parent.height * 0.72))
+        property real v: win.termOpen ? 1 : 0
+        Behavior on v { NumberAnimation { duration: win.termOpen ? M3.dLong : M3.dMed; easing.type: win.termOpen ? Easing.OutBack : Easing.InCubic; easing.overshoot: 0.6 } }
+        x: win.termSide ? parent.width - (width + 14) * v + 40 * (1 - v) : 14
+        y: win.termSide ? M3.top : parent.height - (height + (win.statusOn ? 48 : 14)) * v + 40 * (1 - v)
+        visible: v > 0.001
+        // 只在需要時才建立（含 Chromium / xterm）；沒有任何終端機時整個釋放，閒置記憶體明顯較低。
+        // 以型別載入：用 asynchronous 或網址載入，會把約 1.3 秒的模組載入凍結挪到第一次打開終端機的那一刻。
+        Loader {
+            anchors.fill: parent
+            active: win.termOpen || Backend.terminalCount > 0
+            sourceComponent: TermDrawer {
+                active: win.termOpen
+                onClose: win.termOpen = false
+                onResized: function (dy) {
+                    if (win.termSide) win.termWidth = Math.max(360, Math.min(win.width - 700, win.termWidth + dy))
+                    else win.termHeight = Math.max(260, Math.min(win.height - 190, win.termHeight + dy))
+                }
+            }
+        }
+    }
+
+    // ───────── 浮在上面的外殼 ─────────
+    StatusPill { win: win; visible: win.statusOn; x: Math.round((parent.width - width) / 2); y: parent.height - height - 9 }
+    TopBar { id: topBar; win: win; anchors.fill: parent; capRoom: caption.width + 8 }
+
+    // 對話框與指令面板都放在這一層
+    Item { id: overlay; anchors.fill: parent; z: 100 }
     Launcher {
         id: launcher
-        x: (parent.width - width) / 2
-        y: win.launcherOpen ? 96 : 66
-        opacity: win.launcherOpen ? 1 : 0; visible: opacity > 0.01
-        scale: win.launcherOpen ? 1 : 0.94
-        Behavior on y { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.spring } }
-        Behavior on opacity { NumberAnimation { duration: M3.dMed } }
-        Behavior on scale { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.spring } }
+        z: 150
+        parent: win.contentItem
+        shown: win.launcherOpen
+        anchors.fill: parent
+        onDismissed: win.launcherOpen = false
         onChosen: function (item) {
             win.launcherOpen = false
             if (item.kind === "page") win.go(item.value)
             else if (item.kind === "account") { Backend.select(item.value); win.go(1) }
             else if (item.kind === "course") { Backend.openUrl(item.value); win.go(2) }
+            else if (item.kind === "setting") win.ask(6, item.value)
             else if (item.kind === "action") {
-                if (item.value === "theme") Backend.setScheme(Backend.seed, Backend.variant, !Backend.dark, Backend.contrast)
+                if (item.value === "theme") win.toggleDark()
                 else if (item.value === "terminal") win.termOpen = !win.termOpen
                 else if (item.value === "export") { win.go(3); Backend.exportReport("txt") }
+                else if (item.value === "refresh") { win.go(3); Backend.refreshReports() }
+                else if (item.value === "addAccount") win.ask(1, "add")
+                else if (item.value === "addCourse") win.ask(2, "add")
             }
         }
-        Connections { target: win; function onLauncherOpenChanged() { if (win.launcherOpen) launcher.reset() } }
     }
-
-    // ───────── Snackbar ─────────
-    Rectangle {
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: win.toastText !== "" ? parent.height - 84 : parent.height + 20
-        height: 46; width: toastRow.width + 32; radius: 14; color: M3.c.inverseSurface
-        Behavior on y { NumberAnimation { duration: M3.dLong; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.spring } }
-        Row {
-            id: toastRow
-            anchors.centerIn: parent
-            spacing: 10
-            Icon { anchors.verticalCenter: parent.verticalCenter; name: win.toastIcon; size: 18; fill: 1; color: M3.c.inverseOnSurface }
-            Text { id: toastLabel; anchors.verticalCenter: parent.verticalCenter; text: win.toastText; color: M3.c.inverseOnSurface; font.pixelSize: M3.tBody }
-        }
-    }
-
-    // ───────── 自動鎖定遮罩 ─────────
-    // 使用導覽（蓋住整個視窗，但在鎖定畫面之下）
     Tour {
         id: tour
         anchors.fill: parent
@@ -652,65 +280,6 @@ Window {
         onFinished: Backend.updateSetting("tourSeen", true)
         onGoPage: function (p) { win.go(p) }
     }
-
-    Rectangle {
-        anchors.fill: parent
-        z: 300
-        visible: win.locked
-        color: M3.c.surface
-
-        Rectangle {
-            anchors.fill: parent
-            gradient: Gradient {
-                orientation: Gradient.Vertical
-                GradientStop { position: 0.0; color: M3.alpha(M3.c.primaryContainer, 0.35) }
-                GradientStop { position: 0.55; color: M3.alpha(M3.c.surface, 0) }
-            }
-        }
-
-        Column {
-            anchors.centerIn: parent
-            spacing: 14
-
-            Rectangle {
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: 72; height: 72; radius: 24
-                color: M3.c.primaryContainer
-                Icon { anchors.centerIn: parent; name: "lock"; fill: 1; size: 34; color: M3.c.onPrimaryContainer }
-            }
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: "已自動鎖定"
-                color: M3.c.onSurface; font.pixelSize: M3.tTitle
-                font.weight: Font.DemiBold
-            }
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: "閒置超過 " + win.lockAfter + " 分鐘，介面已鎖定。"
-                color: M3.c.onSurfaceVariant; font.pixelSize: M3.tLabel
-            }
-            Field {
-                id: unlockField
-                width: 300
-                label: "輸入帳號密碼解鎖"
-                password: true
-                visible: Backend.hasUnlockPassword()
-                onAccepted: win.unlockNow()
-                Component.onCompleted: if (visible) forceInput()
-            }
-            Text {
-                visible: win.unlockError !== ""
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: win.unlockError
-                color: M3.c.error; font.pixelSize: M3.tLabel
-            }
-            Btn {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: "解鎖"; icon: "lock_open"; kind: "filled"
-                onClicked: win.unlockNow()
-            }
-        }
-    }
+    LockScreen { win: win; anchors.fill: parent; z: 300 }
+    Caption { id: caption; win: win; z: 400 }
 }
-
-

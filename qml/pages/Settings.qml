@@ -2,311 +2,191 @@ import QtQuick
 import QtQuick.Window
 import Cool 1.0
 import "../components"
+import "SettingsIndex.js" as Index
 
+// 設定：左邊選分類或搜尋，右邊是內容
 Item {
     id: root
+    readonly property bool slim: width < 900        // 終端機開在右邊時：分類變成一排膠囊放在上面
     signal navigate(int page)
     signal notify(string text)
-
-    property string section: Backend.debugSection
-
-    Connections {
-        target: Window.window
-        function onSettingsSectionChanged() {
-            if (Window.window.settingsSection !== undefined && Window.window.settingsSection !== "")
-                root.section = Window.window.settingsSection
-        }
-    }
-    Component.onCompleted: {
-        if (Window.window && Window.window.settingsSection !== undefined && Window.window.settingsSection !== "")
-            root.section = Window.window.settingsSection
-    }
+    property string section: cats.some(function (c) { return c.id === Backend.debugSection }) ? Backend.debugSection : "appearance"
 
     readonly property var cats: [
-        { id: "appearance", name: "外觀", icon: "palette", desc: "25 組主題、種子色、介面字級與對比", meta: "主題庫 · 變體 · 字級", file: "Appearance.qml" },
-        { id: "terminal", name: "終端機", icon: "terminal", desc: "預覽字型、游標與背景色（配色同步 CLI）", meta: "字級 · 配色 · 同步", file: "Terminal.qml" },
-        { id: "workspace", name: "工作區", icon: "space_dashboard", desc: "側邊欄行為、啟動頁面與預設登入模式", meta: "導覽 · 啟動 · 視窗", file: "Workspace.qml" },
-        { id: "reports", name: "報表", icon: "monitoring", desc: "學習門檻、警示色與自動更新", meta: "門檻 · 匯出 · 更新", file: "ReportSettings.qml" },
-        { id: "cli", name: "CLI 報表配色", icon: "format_color_text", desc: "終端機報表的 ANSI 樣式（與 cool -c 雙向同步）", meta: "7 個欄位 · 37 種樣式 · 自訂 HEX", file: "CliColors.qml" },
-        { id: "network", name: "網路紀錄", icon: "lan", desc: "永久保留／自動刪除／停用、原始本文與容量", meta: "保留 · 擷取 · 清除", file: "NetworkHistory.qml" },
-        { id: "privacy", name: "隱私與安全", icon: "shield", desc: "加密保存、自動鎖定與資料清除", meta: "DPAPI · Cookie · 匯出", file: "Privacy.qml" }
+        { id: "appearance", name: "外觀", icon: "palette", desc: "介面版本、主題和字體", file: "Appearance" },
+        { id: "terminal", name: "終端機", icon: "terminal", desc: "字型、位置和配色", file: "Terminal" },
+        { id: "workspace", name: "工作區", icon: "space_dashboard", desc: "導覽、啟動、視窗", file: "Workspace" },
+        { id: "pet", name: "寵物", icon: "pets", desc: "名字、造型和提醒", file: "Pet" },
+        { id: "reports", name: "報表", icon: "monitoring", desc: "門檻、自動更新、匯出", file: "ReportSettings" },
+        { id: "cli", name: "命令列配色", icon: "format_color_text", desc: "cool -t 印出來的顏色", file: "CliColors" },
+        { id: "network", name: "網路紀錄", icon: "lan", desc: "留多久、記什麼", file: "NetworkHistory" },
+        { id: "privacy", name: "隱私與更新", icon: "shield", desc: "鎖定、資料和新版本", file: "Privacy" }
     ]
-    property bool sorting: false
-    readonly property var orderedCats: {
-        var order = Backend.settings.settingsOrder || [], out = [], seen = {}
-        for (var i = 0; i < order.length; i++)
-            for (var j = 0; j < cats.length; j++)
-                if (cats[j].id === order[i] && !seen[cats[j].id]) { out.push(cats[j]); seen[cats[j].id] = 1 }
-        for (var k = 0; k < cats.length; k++) if (!seen[cats[k].id]) out.push(cats[k])
+    readonly property var cat: cats.filter(function (c) { return c.id === root.section })[0] || cats[0]
+
+    // 分類順序：照設定裡記的；新加的分類排在它原本的前一個後面
+    property var order: fullOrder(Backend.settings.settingsOrder || [])
+    function fullOrder(saved) {
+        var ids = cats.map(function (c) { return c.id }), out = saved.filter(function (id, i) { return ids.indexOf(id) >= 0 && saved.indexOf(id) === i })
+        ids.forEach(function (id, i) { if (out.indexOf(id) < 0) out.splice(i > 0 ? out.indexOf(ids[i - 1]) + 1 : 0, 0, id) })
         return out
     }
-    function moveCat(id, dir) {
-        var ids = []
-        for (var i = 0; i < orderedCats.length; i++) ids.push(orderedCats[i].id)
-        var a = ids.indexOf(id), b = a + dir
-        if (a < 0 || b < 0 || b >= ids.length) return
-        var t = ids[a]; ids[a] = ids[b]; ids[b] = t
-        Backend.updateSetting("settingsOrder", ids)
+    function moveTo(id, to) {
+        var next = order.filter(function (x) { return x !== id })
+        next.splice(to, 0, id)
+        order = next
     }
-    function catById(id) {
-        for (var i = 0; i < cats.length; i++) if (cats[i].id === id) return cats[i]
-        return cats[0]
+
+    // 從別處指定要開哪個分類（寵物選單、更新通知、搜尋）
+    readonly property var win: Window.window
+    function follow() { if (win && win.settingsSection) { open(win.settingsSection); win.settingsSection = "" } }
+    onWinChanged: follow()
+    Connections { target: root.win; ignoreUnknownSignals: true; function onSettingsSectionChanged() { root.follow() } }
+    function act(what) { reveal(what) }
+
+    property string wanted: ""                // 內容載入後要捲過去的設定項目
+    function open(id) { if (section !== id) { section = id; pane.contentY = -pane.topMargin } }
+    function reveal(key) {                    // key = 分類 id，或「分類/項目名稱」
+        var cut = key.indexOf("/")
+        open(cut < 0 ? key : key.substring(0, cut))
+        wanted = cut < 0 ? "" : key.substring(cut + 1)
+        Qt.callLater(seek)
     }
-    function open(id) { section = id; landingFlick.contentY = 0 }
-    function back() { section = "" }
+    function find(item, title) {
+        if (item.title === title && item.visible) return item
+        for (var i = 0; i < item.children.length; i++) { var hit = find(item.children[i], title); if (hit) return hit }
+        return null
+    }
+    function seek() {
+        if (wanted === "" || !sub.item) return
+        var it = find(sub.item, wanted)
+        wanted = ""
+        if (!it) return
+        var low = -pane.topMargin, high = Math.max(low, pane.contentHeight + pane.bottomMargin - pane.height)
+        glide.to = Math.max(low, Math.min(high, it.mapToItem(pane.contentItem, 0, 0).y - pane.headRoom - 90))
+        glide.restart()
+        if (it.flash) it.flash()
+    }
+    NumberAnimation { id: glide; target: pane; property: "contentY"; duration: M3.calm ? 0 : 420; easing.type: Easing.OutCubic }
 
-    // ── 設定首頁 ──
-    Flickable {
-        id: landingFlick
-        anchors.fill: parent
-        visible: root.section === ""
-        clip: true
-        contentHeight: landingCol.height + 48
-        boundsBehavior: Flickable.StopAtBounds
-
-        Column {
-            id: landingCol
-            x: 28; y: 6; width: landingFlick.width - 56; spacing: 14
-
-            // 目前主題
-            Rectangle {
-                width: parent.width; height: 168
-                radius: M3.rXl
-                color: M3.c.surfaceContainer
-                clip: true
-
-                Rectangle {
-                    anchors.fill: parent; radius: parent.radius
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: M3.c.primaryContainer }
-                        GradientStop { position: 0.5; color: M3.alpha(M3.c.primaryContainer, 0.55) }
-                        GradientStop { position: 1; color: M3.alpha(M3.c.tertiaryContainer, 0.75) }
-                    }
+    // ── 左邊 ──
+    Column {
+        id: side
+        x: M3.edge; y: M3.top; z: 1; width: root.slim ? root.width - 2 * M3.edge : Math.max(230, Math.min(280, root.width * 0.21)); spacing: M3.gap
+        PageHead { title: "設定"; visible: !root.slim }
+        Search { id: q; width: parent.width; hint: "搜尋設定" }
+        Choice {
+            visible: root.slim && q.text.trim() === ""; width: parent.width
+            model: root.order.map(function (id) { var c = root.cats.filter(function (o) { return o.id === id })[0]; return { t: c.name, v: c.id, icon: c.icon } })
+            current: root.section
+            onPicked: (id) => root.open(id)
+        }
+        Sheet {
+            id: list
+            visible: !root.slim || q.text.trim() !== ""
+            width: parent.width; height: q.text.trim() === "" ? root.cats.length * list.row + 16 : results.height + 16
+            readonly property int row: Math.max(50, Math.min(60, (root.height - M3.top - M3.bottom - 170) / root.cats.length))
+            Item {
+                visible: q.text.trim() === ""
+                x: 8; y: 8; width: parent.width - 16; height: parent.height - 16
+                // 選取的水滴：上下移動時前緣先到、後緣再跟上
+                Item {
+                    readonly property real to: root.order.indexOf(root.section) * list.row + 2
+                    property real a: to
+                    property real b: to + list.row - 4
+                    property bool down: true
+                    property bool ready: false
+                    onToChanged: down = to >= a
+                    Component.onCompleted: ready = true
+                    Behavior on a { enabled: !M3.calm; NumberAnimation { duration: parent.down ? 420 : 220; easing.type: Easing.OutCubic } }
+                    Behavior on b { enabled: !M3.calm; NumberAnimation { duration: parent.down ? 220 : 420; easing.type: Easing.OutCubic } }
+                    y: a; height: b - a
+                    width: parent.width - Math.min(60, Math.max(0, height - list.row + 4) * 0.16); x: (parent.width - width) / 2
+                    Milk { anchors.fill: parent; radius: Math.min(height / 2, M3.inner(M3.rXl, 6)); fill: M3.dropA; fill2: M3.dropB; lift: 7; rim: 0.75 }
                 }
-                Row {
-                    x: 26; y: 24; spacing: 18
-                    Column {
-                        spacing: 4
-                        Text { text: "目前主題"; color: M3.alpha(M3.c.onPrimaryContainer, 0.82); font.pixelSize: 10; font.weight: Font.Bold; font.letterSpacing: 1.4 }
-                        Text {
-                            text: {
-                                var t = Backend.themes
-                                for (var i = 0; i < t.length; i++) if (t[i].id === Backend.settings.themeId) return t[i].name
-                                return "自訂"
-                            }
-                            color: M3.c.onPrimaryContainer; font.pixelSize: 26; font.weight: Font.Medium
-                        }
-                        Text {
-                            text: Backend.settings.variant + " · " + (Backend.dark ? "暗色" : "亮色") + " · 對比 " + Math.round(Backend.contrast * 100) + "%"
-                            color: M3.alpha(M3.c.onPrimaryContainer, 0.78); font.pixelSize: M3.tLabel
-                        }
-                    }
-                    Row {
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 8
-                        Repeater {
-                            model: [M3.c.primary, M3.c.secondary, M3.c.tertiary, M3.c.primaryContainer, M3.c.surface, M3.c.surfaceContainerHighest]
-                            delegate: Rectangle {
-                                width: 40; height: 40; radius: 13
-                                color: modelData
-                                border.width: 1; border.color: M3.alpha(M3.c.onPrimaryContainer, 0.2)
-                            }
-                        }
-                    }
-                }
-                Row {
-                    x: 26; y: 118; spacing: 8
-                    Btn {
-                        text: "主題與色彩"; icon: "palette"; kind: "filled"; small: true
-                        onClicked: root.open("appearance")
-                    }
-                    Btn {
-                        text: "切換深淺色"; icon: "contrast"; kind: "tonal"; small: true
-                        onClicked: Backend.setScheme(Backend.seed, Backend.variant, !Backend.dark, Backend.contrast)
-                    }
-                    Rectangle {
-                        width: fontLbl.implicitWidth + 30; height: 32; radius: 16
-                        color: M3.alpha(M3.c.onPrimaryContainer, 0.14)
-                        Row {
-                            anchors.centerIn: parent; spacing: 6
-                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "text_fields"; size: 15; color: M3.c.onPrimaryContainer }
-                            Text {
-                                id: fontLbl
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "字級與動畫"; color: M3.c.onPrimaryContainer
-                                font.pixelSize: M3.tLabel; font.weight: Font.DemiBold
-                            }
-                        }
-                        StateLayer { anchors.fill: parent; radius: 16; onClicked: root.open("appearance") }
-                    }
-                }
-            }
-
-            // 分類
-            Row {
-                width: parent.width
-                height: 30
-                Text { anchors.verticalCenter: parent.verticalCenter; text: "設定分類"; color: M3.c.onSurface; font.pixelSize: M3.tBodyLg; font.weight: Font.DemiBold }
-                FillSpacer {}
-                Text { anchors.verticalCenter: parent.verticalCenter; visible: !root.sorting; text: "7 個分類 · 雙擊卡片可調整順序"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
-                Btn {
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: root.sorting
-                    text: "完成排序"; icon: "check"; kind: "tonal"; small: true
-                    onClicked: root.sorting = false
-                }
-            }
-
-            Grid {
-                width: parent.width
-                columns: 3
-                spacing: M3.gap
                 Repeater {
-                    model: root.orderedCats
-                    delegate: Rectangle {
-                        width: (parent.width - M3.gap * 2) / 3; height: 148
-                        radius: M3.rXl
-                        color: cardHover.containsMouse ? M3.c.surfaceContainerHigh : M3.c.surfaceContainer
-                        border.width: 1; border.color: M3.alpha(M3.c.outlineVariant, 0.35)
-                        Behavior on color { ColorAnimation { duration: 120 } }
-                        scale: cardHover.pressed ? 0.99 : 1
-                        Behavior on scale { NumberAnimation { duration: 120 } }
-
-                        Rectangle {
-                            x: 20; y: 18; width: 42; height: 42; radius: 14
-                            color: M3.tone(index)
-                            Icon { anchors.centerIn: parent; name: modelData.icon; size: 21; fill: 1; color: M3.onTone(index) }
-                        }
-                        Text {
-                            x: 20; y: 72
-                            text: modelData.name; color: M3.c.onSurface
-                            font.pixelSize: M3.tBodyLg; font.weight: Font.DemiBold
-                        }
-                        Text {
-                            x: 20; y: 96; width: parent.width - 70
-                            text: modelData.desc; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro
-                            wrapMode: Text.WordWrap; lineHeight: 1.2
-                        }
-                        Row {
-                            x: 20; y: 122; spacing: 6
-                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "tune"; size: 12; color: M3.c.primary }
-                            Text { anchors.verticalCenter: parent.verticalCenter; text: modelData.meta; color: M3.c.primary; font.pixelSize: 9; font.weight: Font.DemiBold }
-                        }
-                        Icon {
-                            visible: !root.sorting
-                            anchors.right: parent.right; anchors.rightMargin: 16
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: "chevron_right"; size: 20; color: M3.c.onSurfaceVariant
+                    model: root.cats
+                    delegate: Item {
+                        id: cell
+                        required property var modelData
+                        readonly property int slot: root.order.indexOf(modelData.id)
+                        readonly property bool on: root.section === modelData.id
+                        property bool held: false
+                        property real dragY: 0
+                        width: parent.width; height: list.row; z: held ? 2 : 1
+                        y: held ? Math.max(0, Math.min((root.cats.length - 1) * list.row, dragY)) : slot * list.row
+                        Behavior on y { enabled: !cell.held; NumberAnimation { duration: M3.dMed; easing.type: Easing.OutCubic } }
+                        Milk { visible: cell.held && !cell.on; anchors.fill: parent; anchors.margins: 2; radius: M3.inner(M3.rXl, 8); lift: 12 }
+                        Rectangle { visible: !cell.on && !cell.held; anchors.fill: parent; anchors.margins: 2; radius: M3.inner(M3.rXl, 8); color: grab.containsMouse ? M3.well : "transparent" }
+                        Icon { x: 18; anchors.verticalCenter: parent.verticalCenter; name: cell.modelData.icon; size: 23; fill: cell.on ? 1 : 0; color: cell.on ? M3.accentInk : M3.dim }
+                        Column {
+                            x: 54; width: parent.width - 66; anchors.verticalCenter: parent.verticalCenter; spacing: 1
+                            Text { width: parent.width; elide: Text.ElideRight; text: cell.modelData.name; color: cell.on ? M3.accentInk : M3.ink; font.pixelSize: M3.tBody; font.weight: Font.Bold }
+                            Text { width: parent.width; elide: Text.ElideRight; text: cell.modelData.desc; color: cell.on ? M3.alpha(M3.accentInk, 0.82) : M3.dim; font.pixelSize: M3.tMicro }
                         }
                         MouseArea {
-                            id: cardHover
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            onClicked: { if (!root.sorting) root.open(modelData.id) }
-                            onDoubleClicked: root.sorting = true
-                        }
-                        Row {
-                            visible: root.sorting
-                            anchors.right: parent.right; anchors.rightMargin: 12
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 4
-                            IconBtn { icon: "arrow_back"; tip: "往前移"; size: 34; enabled: index > 0; onClicked: root.moveCat(modelData.id, -1) }
-                            IconBtn { icon: "arrow_forward"; tip: "往後移"; size: 34; enabled: index < root.orderedCats.length - 1; onClicked: root.moveCat(modelData.id, 1) }
+                            id: grab
+                            property real grip: 0
+                            anchors.fill: parent; hoverEnabled: true; preventStealing: true
+                            cursorShape: cell.held ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                            onPressed: (m) => grip = m.y
+                            onPositionChanged: (m) => {
+                                if (!pressed || (!cell.held && Math.abs(m.y - grip) < 8)) return
+                                var at = mapToItem(cell.parent, 0, m.y).y - grip
+                                cell.dragY = at; cell.held = true
+                                var to = Math.max(0, Math.min(root.cats.length - 1, Math.round(at / list.row)))
+                                if (to !== cell.slot) root.moveTo(cell.modelData.id, to)
+                            }
+                            onReleased: { if (cell.held) { cell.held = false; Backend.updateSetting("settingsOrder", root.order) } else root.open(cell.modelData.id) }
+                            onCanceled: cell.held = false
                         }
                     }
                 }
             }
-
-            // 資料與儲存
-            Row {
-                width: parent.width; height: 132; spacing: 14
+            // 搜尋結果
+            Column {
+                id: results
+                visible: q.text.trim() !== ""
+                x: 8; y: 8; width: parent.width - 16
+                readonly property var hits: {
+                    var k = q.text.trim().toLowerCase()
+                    return k === "" ? [] : Index.all.filter(function (o) { return (o.t + o.d).toLowerCase().indexOf(k) >= 0 }).slice(0, 8)
+                }
                 Repeater {
-                    model: [
-                        { t: "本機資料", v: Backend.dataDir, i: "folder", d: "帳號、Cookie、報表與設定" },
-                        { t: "加密狀態", v: Backend.encryptionStatus, i: "enhanced_encryption", d: "密碼以系統帳戶金鑰加密" },
-                        { t: "資料匯出", v: "JSON / CSV", i: "download", d: "匯出帳號、課程、學習報表與連線紀錄" }
-                    ]
-                    delegate: Rectangle {
-                        width: (parent.width - 28) / 3; height: parent.height
-                        radius: M3.rLg; color: M3.c.surfaceContainer
-                        border.width: 1; border.color: M3.alpha(M3.c.outlineVariant, 0.35)
-                        Icon { x: 18; y: 16; name: modelData.i; size: 20; color: M3.c.primary }
-                        Text { x: 18; y: 46; text: modelData.t; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro; font.weight: Font.DemiBold }
-                        Text { x: 18; y: 64; text: modelData.v; color: M3.c.onSurface; font.pixelSize: M3.tBody; font.weight: Font.Medium; width: parent.width - 36; elide: Text.ElideRight }
-                        Text { x: 18; y: 88; width: parent.width - 36; text: modelData.d; color: M3.c.onSurfaceVariant; font.pixelSize: 9; wrapMode: Text.WordWrap }
+                    model: results.hits
+                    delegate: Item {
+                        id: hit
+                        required property var modelData
+                        width: results.width; height: 52
+                        Icon { x: 14; anchors.verticalCenter: parent.verticalCenter; name: hit.modelData.i; size: 21; color: M3.accent }
+                        Column {
+                            x: 48; width: parent.width - 58; anchors.verticalCenter: parent.verticalCenter; spacing: 1
+                            Text { width: parent.width; elide: Text.ElideRight; text: hit.modelData.t; color: M3.ink; font.pixelSize: M3.tBody; font.weight: Font.Bold }
+                            Text { width: parent.width; elide: Text.ElideRight; text: root.cats.filter(function (c) { return c.id === hit.modelData.s })[0].name; color: M3.dim; font.pixelSize: M3.tMicro }
+                        }
+                        StateLayer { anchors.fill: parent; radius: M3.inner(M3.rXl, 8); onClicked: root.reveal(hit.modelData.s + "/" + hit.modelData.t) }
                     }
                 }
-            }
-
-            Text {
-                text: "設定會即時套用，並寫入 " + Backend.settingsFile
-                color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro
-                width: parent.width; elide: Text.ElideMiddle
+                Text { visible: results.hits.length === 0; width: parent.width; topPadding: 16; bottomPadding: 16; horizontalAlignment: Text.AlignHCenter; text: "找不到相關設定"; color: M3.dim; font.pixelSize: M3.tBody }
             }
         }
+        Text { visible: !root.slim; width: parent.width; leftPadding: 12; rightPadding: 12; wrapMode: Text.WordWrap; text: "改了馬上生效。分類可以上下拖曳換順序。"; color: M3.dim; font.pixelSize: M3.tMicro; lineHeight: 1.25 }
     }
 
-    // ── 分類內容 ──
-    Flickable {
-        id: detailFlick
-        anchors.fill: parent
-        visible: root.section !== ""
-        clip: true
-        contentHeight: detailCol.height + 48
-        boundsBehavior: Flickable.StopAtBounds
-
-        Column {
-            id: detailCol
-            x: 28; y: 6; width: detailFlick.width - 56; spacing: 14
-
-            Row {
-                width: parent.width; height: 52; spacing: 12
-                IconBtn {
-                    anchors.verticalCenter: parent.verticalCenter
-                    icon: "arrow_back"; tip: "回到設定"; size: 40
-                    onClicked: root.back()
-                }
-                Rectangle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 38; height: 38; radius: 13
-                    color: M3.c.primaryContainer
-                    Icon {
-                        anchors.centerIn: parent
-                        name: root.catById(root.section).icon; size: 19; fill: 1; color: M3.c.onPrimaryContainer
-                    }
-                }
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 0
-                    Text { text: root.catById(root.section).name; color: M3.c.onSurface; font.pixelSize: M3.tTitle; font.weight: Font.Medium }
-                    Text { text: root.catById(root.section).desc; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
-                }
-                FillSpacer {}
-                Btn {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "完成"; icon: "check"; kind: "tonal"; small: true
-                    onClicked: root.back()
-                }
-            }
-
-            Loader {
-                id: sub
-                width: detailCol.width
-                height: item ? item.implicitHeight : 0
-                source: root.section === "" ? "" : "settings/" + root.catById(root.section).file
-                onLoaded: {
-                    item.width = Qt.binding(function () { return sub.width })
-                    if (item.notify) item.notify.connect(root.notify)
-                }
-            }
+    // ── 右邊 ──
+    Page {
+        id: pane
+        objectName: "pageScroll"
+        x: root.slim ? 0 : side.width + M3.gapLg; y: root.slim ? side.y + side.height + 4 : 0; width: root.width - x; height: root.height - y
+        headRoom: root.slim ? 8 : M3.top; clip: root.slim
+        onHeadRoomChanged: Qt.callLater(function () { pane.contentY = -pane.topMargin })
+        title: root.cat.name
+        Loader {
+            id: sub
+            width: parent.width
+            source: "settings/" + root.cat.file + ".qml"
+            onLoaded: { if (item.notify) item.notify.connect(root.notify); fadeIn.restart(); Qt.callLater(root.seek) }
+            NumberAnimation { id: fadeIn; target: sub; property: "opacity"; from: 0; to: 1; duration: M3.dMed }
         }
-    }
-
-    function settingCount() {
-        var s = Backend.settings, n = 0
-        for (var k in s) n++
-        return n
     }
 }
-

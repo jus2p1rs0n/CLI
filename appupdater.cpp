@@ -15,6 +15,7 @@
 AppUpdater::AppUpdater(Backend *b, QObject *parent) : QObject(parent), m_b(b)
 {
     s_instance = this;
+    m_current = m_b->cliVersion();                 // 沒檢查過更新，也要知道自己是哪一版
     m_timer.setInterval(6 * 3600 * 1000);
     connect(&m_timer, &QTimer::timeout, this, [this] { if (!busy() && m_b->settings().value("updateCheck", true).toBool()) check(false); });
     m_timer.start();
@@ -140,7 +141,7 @@ void AppUpdater::installNow()
     // 換檔必須在本程式結束之後，所以交給獨立的 Python 程序：等這個 PID 結束 → 換檔 → 重新開啟。
     const bool started = QProcess::startDetached(py, { script, "apply", "--pid", QString::number(QCoreApplication::applicationPid()), "--restart" }, m_b->cliDir());
     if (!started) { set("error", QStringLiteral("無法啟動更新程式。")); return; }
-    QTimer::singleShot(300, qApp, &QCoreApplication::quit);
+    QTimer::singleShot(300, m_b, &Backend::quitApp);
 }
 
 void AppUpdater::openPage()

@@ -7,5 +7,5 @@ cd build-main
 cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="C:/Qt/6.9.3/msvc2022_64" > cmake.log 2>&1
 if errorlevel 1 ( type cmake.log & echo CMAKE FAILED & exit /b 1 )
 ninja 2>&1
-if errorlevel 1 ( echo BUILD FAILED & exit /b 1 )
+if not %errorlevel%==0 ( echo BUILD FAILED & exit /b 1 )
 echo BUILD OK

@@ -2,6 +2,8 @@
 #include "backend.h"
 #include "deskpet.h"
 #include "petgame.h"
+#include "petmenu.h"
+#include "petshow.h"
 #include "appupdater.h"
 
 #define NOMINMAX
@@ -9,6 +11,7 @@
 #include <QApplication>
 #include <QKeyEvent>
 #include <QElapsedTimer>
+#include <QFontDatabase>
 #include <QCoreApplication>
 #include <cmath>
 #include <QDir>
@@ -20,6 +23,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QProcess>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QScreen>
 #include <QWheelEvent>
@@ -28,25 +32,30 @@
 namespace {
 // 配色跟著寵物走：popup() 時依牠身體的主色重算
 QColor kPaper("#fffcf5"), kInk("#2f2a22"), kMuted("#857762"), kAccent("#9a6b3f"), kSoft("#f3e9d6"),
-    kTrack("#eadfcb"), kOk("#5d7a46"), kBad("#b3472f"), kLine("#e2d4b8"), kCard("#f8f1e2"), kCardSel("#ecdcc0");
+    kTrack("#eadfcb"), kOk("#5d7a46"), kBad("#b3472f"), kLine("#e2d4b8"), kBg("#f7f0e2"), kCard("#f8f1e2"), kCardSel("#ecdcc0");
 int kW = 340, kPad = 14, kInner = kW - 2 * kPad;          // 依樣式（寵物身體／簡約卡片）在 applyStyle() 重算
-constexpr int kMaxH = 560;
+int kMT = 0, kMB = 0;                                     // 上下留白（含外框）
+int kM = 0;                                               // 浮動樣式四周留給陰影的寬度
+constexpr int kMaxH = 620;
 
-void applyTheme(const QColor &body) {
-    const QColor hsl = body.toHsl();
-    const bool gray = hsl.hslSaturationF() < 0.12 || hsl.hslHueF() < 0;     // 白、灰、黑的寵物：用暖棕色
-    const double hue = gray ? 0.085 : hsl.hslHueF();
-    const double sat = gray ? 0.45 : qBound(0.30, hsl.hslSaturationF(), 0.70);
-    const double l = gray ? 0.38 : qBound(0.30, hsl.lightnessF(), 0.42);
-    const double ss = qMin(sat, 0.50);
-    kAccent = QColor::fromHslF(hue, sat, l);
-    kSoft = QColor::fromHslF(hue, ss, 0.91);
-    kTrack = QColor::fromHslF(hue, ss * 0.9, 0.86);
-    kLine = QColor::fromHslF(hue, ss * 0.8, 0.84);
-    kCard = QColor::fromHslF(hue, ss * 0.8, 0.955);
-    kCardSel = QColor::fromHslF(hue, ss, 0.88);
-    kPaper = QColor::fromHslF(hue, ss * 0.5, 0.986);
-    kMuted = QColor::fromHslF(hue, qMin(0.18, sat), 0.45);
+// 跟右鍵選單同一套配色
+void applyTheme(const DeskPet::MenuLook &k, bool belly = false) {
+    auto mix = [](const QColor &a, const QColor &b, double t) {
+        return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t, a.greenF() + (b.greenF() - a.greenF()) * t, a.blueF() + (b.blueF() - a.blueF()) * t);
+    };
+    kPaper = QColor("#fffdf8");
+    kInk = k.ink; kMuted = k.muted; kAccent = k.accent; kSoft = k.hover; kLine = k.line; kBg = k.bg;
+    kTrack = mix(k.hover, k.border, 0.35);
+    kCard = mix(kPaper, k.hover, 0.45);
+    kCardSel = k.hover;
+    if (!belly) return;
+    // 直接寫在肚子上：底是毛色，按鈕和格子用比較亮的顏色才看得出來
+    kSoft = mix(k.hover, kPaper, 0.70);
+    kCard = mix(k.hover, kPaper, 0.42);
+    kCardSel = mix(k.hover, kPaper, 0.85);
+    kTrack = mix(k.hover, k.border, 0.55);
+    kLine = mix(k.hover, k.border, 0.6);
+    kMuted = mix(k.muted, k.ink, 0.5);
 }
 
 QString hm(int minutes) { return QStringLiteral("%1 小時 %2 分").arg(minutes / 60).arg(minutes % 60); }
@@ -72,36 +81,64 @@ QString statusText(const QString &s) {
 
 
 // ───────────────────────── 寵物身體外殼 ─────────────────────────
-// 精靈切成三段：頭（含眼睛）、一條可以拉長的身體列、腳。頭和腳照像素放大，身體列往下拉，肚子就長出來了。
-struct ShellGeo { int head, foot; };
-ShellGeo shellGeo(const DeskPet::PetBody &b) {
-    const int R = b.img.height(), foot = 3;
-    return { qBound(2, b.eyeRow + 3, R - foot - 1), foot };
-}
+// 頭（含臉）照原本的像素比例放大，下面照同樣大小的格子長出身體、手腳和肚子；內容直接寫在肚子上。
+int headRowsOf(const DeskPet::PetBody &b) { return qMin(b.eyeRow + 4, b.img.height() - 2); }
+int headPxOf(const DeskPet::PetBody &b, double cell) { return qRound(headRowsOf(b) * cell); }
 
-// 眼睛那兩列拉得比較高，圓圓的眼睛才看得出來（em 是倍率，寵物原本的大小時是 1）
-int headPxOf(const DeskPet::PetBody &b, double hs, double em) { return qRound(shellGeo(b).head * hs + 2 * hs * (em - 1)); }
-
-void drawShell(QPainter &p, const DeskPet::PetBody &b, const QRectF &r, double hs, double em) {
+void drawShell(QPainter &p, const DeskPet::PetBody &b, const QRectF &r, double cell) {
     if (b.img.isNull()) return;
-    const ShellGeo g = shellGeo(b);
-    const int R = b.img.height(), W = b.img.width();
-    const int x0 = qRound(r.left()), x1 = qRound(r.right());
-    const int y0 = qRound(r.top()), y3 = qRound(r.bottom());
+    const int head = headRowsOf(b), W = qMax(b.img.width(), qRound(r.width() / cell)), H = qMax(b.img.height(), qRound(r.height() / cell));
+    static QImage last;                                              // 面板開著時一直畫同一張，記住就好
+    static QImage face;
+    static QRgb fur = 0;
+    if (last.width() != W || last.height() != H || fur != b.fur.rgb() || face != b.img) {
+        face = b.img;
+        fur = b.fur.rgb();
+        QImage im(W, H, QImage::Format_ARGB32);
+        im.fill(Qt::transparent);
+        const int x0 = 1, x1 = W - 2, y0 = head - 2, y1 = H - 2;     // 身體的範圍
+        const double big = qMin(4.0, qMin((x1 - x0) / 2.0, (y1 - y0) / 2.0)), low = qMin(4.0, big);
+        auto round = [](int x, int y, int l, int t, int rr, int bb, double up, double dn) {
+            if (x < l || x > rr || y < t || y > bb) return false;
+            const double k = y - t < up ? up : bb - y < dn ? dn : 0;
+            if (k <= 0) return true;
+            const double dy = y - t < up ? up - (y - t) - 0.5 : dn - (bb - y) - 0.5;
+            const double dx = x - l < k ? k - (x - l) - 0.5 : rr - x < k ? k - (rr - x) - 0.5 : 0;
+            return dx <= 0 || dx * dx + dy * dy <= k * k;
+        };
+        auto in = [&](int x, int y) { return round(x, y, x0, y0, x1, y1, big, low); };
+        // 腳先畫，身體蓋在上面
+        const int fw = qMax(3, W / 5), gap = qMax(1, W / 12);
+        for (int side = 0; side < 2; ++side) {
+            const int l = side ? W / 2 + gap : W / 2 - gap - fw;
+            for (int y = H - 4; y < H; ++y) for (int x = l; x < l + fw; ++x) {
+                if (y < 0 || x < 0 || x >= W || (y == H - 1 && (x == l || x == l + fw - 1))) continue;
+                im.setPixelColor(x, y, y == H - 1 || x == l || x == l + fw - 1 ? b.line : b.foot);
+            }
+        }
+        for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) {
+            if (!in(x, y)) continue;
+            const bool rim = !in(x - 1, y) || !in(x + 1, y) || !in(x, y - 1) || !in(x, y + 1);
+            const bool belly = y >= head && round(x, y, x0 + 2, head, x1 - 2, y1 - 1, qMin(3.0, big), qMin(3.0, low)) && in(x - 2, y) && in(x + 2, y) && in(x, y + 1);
+            im.setPixelColor(x, y, rim ? b.line : belly ? b.belly : !in(x - 2, y) ? b.light : !in(x + 2, y) || !in(x, y + 2) ? b.shade : b.fur);
+        }
+        if (H - head > 14) for (int side = 0; side < 2; ++side)      // 小手搭在肚子兩邊
+            for (int k = -1; k < 5; ++k) for (int j = 0; j < 3; ++j) {
+                if ((k == -1 || k == 4) && j == 0) continue;
+                const int x = side ? W - 1 - j : j, y = head + 5 + k;
+                im.setPixelColor(x, y, k == -1 || k == 4 || j == 0 ? b.line : b.fur);
+            }
+        const int hx = (W - b.img.width()) / 2;
+        for (int y = 0; y < head; ++y) for (int x = 0; x < b.img.width(); ++x) {
+            const QColor k = b.img.pixelColor(x, y);
+            if (k.alpha()) im.setPixelColor(hx + x, y, k);
+        }
+        last = im;
+    }
     p.save();
     p.setRenderHint(QPainter::SmoothPixmapTransform, false);
     p.setRenderHint(QPainter::Antialiasing, false);
-    double y = r.top();
-    int py = y0;
-    for (int row = 0; row < g.head; ++row) {
-        y += hs * ((row == b.eyeRow || row == b.eyeRow + 1) ? em : 1.0);
-        const int ny = qMin(y3, qRound(y));
-        if (ny > py) p.drawImage(QRect(x0, py, x1 - x0, ny - py), b.img, QRect(0, row, W, 1));
-        py = ny;
-    }
-    const int y2 = qMax(py, qRound(r.bottom() - g.foot * hs));
-    if (y2 > py) p.drawImage(QRect(x0, py, x1 - x0, y2 - py), b.img, QRect(0, g.head, W, 1));
-    p.drawImage(QRect(x0, y2, x1 - x0, y3 - y2), b.img, QRect(0, R - g.foot, W, g.foot));
+    p.drawImage(r, last);
     p.restore();
 }
 
@@ -140,7 +177,7 @@ protected:
         if (!m_draw) return;
         QPainter p(this);
         p.translate(-pos());                                        // 之後都用螢幕座標畫
-        const double prog = qMin(1.0, m_clock.elapsed() / double(m_ms));
+        const double prog = qMin(1.0, m_ms ? m_clock.elapsed() / double(m_ms) : 1.0);
         const double te = prog < 0.5 ? 2 * prog * prog : 1 - std::pow(-2 * prog + 2, 2) / 2;
         m_draw(p, m_opening ? te : 1 - te);
     }
@@ -151,7 +188,16 @@ private:
         m_timer.stop();
         auto done = std::move(m_done);
         m_done = nullptr;
-        if (callDone && was && done) done();                       // 先交棒（顯示真正的面板），再收掉動畫層，避免閃一格空白
+        ++m_turn;
+        if (callDone && was && done) {
+            // 先交棒，最後一格多留一下再收：剛顯示的視窗要等下一輪才畫好，太早收會看到空的一格
+            m_clock.start();
+            m_ms = 0;
+            update();
+            done();
+            QTimer::singleShot(70, this, [this, turn = m_turn] { if (turn == m_turn) { hide(); m_draw = nullptr; } });
+            return;
+        }
         hide();
         m_draw = nullptr;
     }
@@ -159,7 +205,7 @@ private:
     QElapsedTimer m_clock;
     Draw m_draw;
     bool m_opening = true;
-    int m_ms = 420;
+    int m_ms = 420, m_turn = 0;
     std::function<void()> m_done;
 };
 
@@ -186,12 +232,12 @@ GenieOverlay::Draw genieDraw(const QPixmap &pm, const QRect &card, const QPointF
     };
 }
 
-GenieOverlay::Draw growDraw(const DeskPet::PetBody &body, const QPixmap &content, const QRectF &r0, const QRectF &r1, double hs0, double hs1, double em1) {
-    return [body, content, r0, r1, hs0, hs1, em1](QPainter &p, double t) {
+GenieOverlay::Draw growDraw(const DeskPet::PetBody &body, const QPixmap &content, const QRectF &r0, const QRectF &r1, double hs0, double hs1) {
+    return [body, content, r0, r1, hs0, hs1](QPainter &p, double t) {
         auto mix = [t](double a, double b) { return a + (b - a) * t; };
         const QRectF r(QPointF(mix(r0.left(), r1.left()), mix(r0.top(), r1.top())),
                        QPointF(mix(r0.right(), r1.right()), mix(r0.bottom(), r1.bottom())));
-        drawShell(p, body, r, mix(hs0, hs1), mix(1.0, em1));
+        drawShell(p, body, r, mix(hs0, hs1));
         const double a = qBound(0.0, (t - 0.3) / 0.6, 1.0);        // 肚子上的內容晚一點才浮現
         if (a <= 0) return;
         p.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -204,10 +250,16 @@ GenieOverlay::Draw growDraw(const DeskPet::PetBody &body, const QPixmap &content
 PetDash::PetDash(DeskPet *pet) : m_pet(pet), b(pet->m_backend) {
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::NoDropShadowWindowHint);
     setAttribute(Qt::WA_TranslucentBackground);
-    QFont f(QStringLiteral("Microsoft JhengHei UI"));
-    f.setPixelSize(13);
-    setFont(f);
+    setMouseTracking(true);
+    m_wave.setInterval(66);
+    connect(&m_wave, &QTimer::timeout, this, [this] {
+        if (m_page != Page::Home || m_tank.isNull() || !m_tankPaint || m_back.isNull()) return;
+        m_waveFrame = true;
+        repaint(m_tank);
+        m_waveFrame = false;
+    });
     m_genie = new GenieOverlay;
+    m_stage = new PetShow::Stage;
     for (int i = 0; i < 3; ++i) {
         m_in[i] = new QLineEdit(this);
         m_in[i]->hide();
@@ -219,56 +271,109 @@ PetDash::PetDash(DeskPet *pet) : m_pet(pet), b(pet->m_backend) {
     connect(&m_tick, &QTimer::timeout, this, [this] { relayout(); update(); });
     connect(&m_outside, &QTimer::timeout, this, [this] {
         if (!isVisible() || m_opening) return;
-        const bool down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
-        if (down && !m_wasDown && !m_drag && !geometry().contains(QCursor::pos())) hide();
-        m_wasDown = down;
+        const int keys = GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON);
+        const bool down = keys & 0x8001;                         // 0x0001：上次檢查之後按過，很短的輕點也不會漏掉
+        if (down && !m_wasDown && !m_drag && m_pet->m_mode != DeskPet::Mode::Grab && !geometry().adjusted(kM, kMT, -kM, -kMB).contains(QCursor::pos())
+            && !(m_pet->isVisible() && m_pet->geometry().contains(QCursor::pos()))) hide();       // 點寵物自己由寵物處理，才拖得動
+        m_wasDown = keys & 0x8000;
     });
     applyStyle();
 }
 
 // 面板開著時：點到面板外面（桌面、別的程式、應用程式視窗）就收起。不用 Qt::Popup，因為那樣拖不動、也點不到應用程式。
 void PetDash::armOutside() {
-    m_wasDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
-    m_outside.start(30);
+    m_wasDown = (GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000;
+    m_outside.start(30);                                        // 上面那兩次查詢也順便清掉打開面板的那一下
     raise();
     activateWindow();
 }
 
-PetDash::~PetDash() { delete m_genie; }
+PetDash::~PetDash() { delete m_genie; delete m_stage; }
 
 void PetDash::restyleEdits() {
     const QString css = QStringLiteral(
         "QLineEdit{background:%1;color:#2f2a22;border:1px solid %2;border-radius:14px;padding:2px 10px;"
         "selection-background-color:%3;font-size:13px;}QLineEdit:focus{border:1px solid %3;}")
         .arg(kPaper.name(), kLine.name(), kAccent.name());
+    static const bool round = QFontDatabase::families().contains(QStringLiteral("Cool Round TC"));
+    QFont f(round ? QStringLiteral("Cool Round TC") : QStringLiteral("Microsoft JhengHei UI"));      // 面板字小又密，一律用好讀的圓體
+    f.setPixelSize(13);
+    setFont(f);
     for (QLineEdit *e : m_in) e->setStyleSheet(css);
 }
 
 int PetDash::topH() const {
-    if (m_bodyStyle) return m_headPx + (m_page == Page::Home ? 50 : 40);
-    return m_page == Page::Home ? 66 : 52;
+    if (m_bodyStyle) return m_headPx + (m_page == Page::Home ? 60 : 52);
+    if (m_style == "mini" && !m_full && m_page == Page::Home) return kMT + 6;
+    return kMT + (m_page == Page::Home ? 68 : 54);
 }
-int PetDash::botH() const { return m_bodyStyle ? m_footPx + 10 : 8; }
-QRectF PetDash::paper() const { return QRectF(m_ix, m_headPx, width() - 2 * m_ix, height() - m_headPx - m_footPx + 4); }
+int PetDash::botH() const { return m_bodyStyle ? m_footPx + 10 : kMB + 12; }
+
+QList<QPair<QString, QString>> PetDash::styles() {
+    return { { "wide", QStringLiteral("橫式") }, { "card", QStringLiteral("直式") }, { "mini", QStringLiteral("迷你") } };
+}
+
+QList<QPair<QString, QString>> PetDash::shows() {
+    return { { "body", QStringLiteral("放大身體") }, { "project", QStringLiteral("投影機") }, { "tv", QStringLiteral("遙控電視") }, { "sign", QStringLiteral("舉牌子") },
+             { "think", QStringLiteral("想法泡泡") }, { "scroll", QStringLiteral("拉捲軸") },
+             { "float", QStringLiteral("直接浮出") }, { "side", QStringLiteral("螢幕右側") } };
+}
+
+// 目前的道具場景：寵物的手、面板的紙張、配色
+PetShow::Scene PetDash::scene() const {
+    PetShow::Scene c;
+    c.show = m_show;
+    c.s = m_pet->spriteScale();
+    c.dir = m_pet->m_dir;
+    c.pet = QRectF(m_pet->geometry());
+    const double front = c.dir > 0 ? m_crop.x() + m_crop.width() : m_pet->width() / c.s - m_crop.x() - m_crop.width();
+    c.hand = c.pet.topLeft() + QPointF(front, m_crop.y() + m_crop.height() * 0.62) * c.s;
+    c.paper = paper().translated(pos());
+    c.accent = kAccent; c.ink = kInk; c.light = kPaper; c.line = kLine; c.fur = m_fur;
+    c.dark = kInk;
+    return c;
+}
+
+void PetDash::syncProps() {
+    const bool on = isVisible() && !m_opening && PetShow::hasProps(m_show) && m_pet->isVisible();
+    if (!on) { if (m_stage->isVisible()) m_stage->hide(); return; }
+    m_stage->set(scene(), useAnim());
+    if (!m_stage->isVisible()) { m_stage->show(); m_stage->raise(); }
+}
+
+void PetDash::raiseProps() { if (m_stage->isVisible()) m_stage->raise(); }
+
+QRectF PetDash::paper() const { return !m_bodyStyle ? QRectF(kM, kMT, width() - 2 * kM, height() - kMT - kMB) : QRectF(m_ix, m_headPx, width() - 2 * m_ix, height() - m_headPx - m_footPx); }
 bool PetDash::useAnim() const { return m_pet->setting("petDashAnim", true).toBool(); }
 
 void PetDash::applyStyle() {
-    m_bodyStyle = m_pet->setting("petDashStyle", "body").toString() != "card";
+    m_show = m_asBody ? QStringLiteral("body") : m_pet->setting("petDashShow", "project").toString();
+    m_style = m_pet->setting("petDashStyle", "wide").toString();
+    if (m_show == "side" || m_show == "body") m_style = QStringLiteral("card");
+    else if (m_style != "card" && m_style != "mini") m_style = QStringLiteral("wide");
     const DeskPet::PetBody bd = m_pet->body(QStringLiteral("idle"), 0);
-    if (bd.img.isNull()) m_bodyStyle = false;
+    const bool here = m_pet->m_held ? m_pet->m_heldWasVisible : m_pet->isVisible();
+    if (bd.img.isNull() || (PetShow::hasProps(m_show) && !here)) m_show = QStringLiteral("float");      // 寵物沒出來，就沒有手可以拿
+    m_bodyStyle = m_show == "body";
+    m_crop = bd.crop;
+    m_fur = m_pet->bodyColor();
     if (m_bodyStyle) {
-        const ShellGeo g = shellGeo(bd);
-        kW = 400;
-        m_hs = 9;
-        m_em = 1.7;
-        m_headPx = headPxOf(bd, m_hs, m_em);
-        m_footPx = int(g.foot * m_hs);
-        m_ix = qRound(1.7 * kW / double(bd.img.width()));
-        kPad = m_ix + 12;
+        m_hs = 10;
+        kW = 39 * 10;
+        m_headPx = headPxOf(bd, m_hs);
+        m_footPx = 2 * 10;
+        m_ix = 3 * 10;
+        kPad = m_ix + 9;
+        kM = kMT = kMB = 0;
     } else {
-        kW = 340; kPad = 14; m_headPx = m_footPx = m_ix = 0;
+        // 子頁都用一般寬度，只有首頁會變寬（看板）或變小（迷你）
+        const bool home = m_page == Page::Home && !m_pet->locked();
+        const PetShow::Room m = PetShow::room(m_show);
+        kM = m.side; kMT = m.top; kMB = m.bottom; kPad = kM + 16; m_headPx = m_footPx = m_ix = 0;
+        kW = (home && m_style == "wide" ? 640 : home && m_style == "mini" && !m_full ? 280 : 312) + 2 * kPad;
     }
     kInner = kW - 2 * kPad;
+    applyTheme(m_pet->menuLook(), m_bodyStyle);
 }
 
 void PetDash::updateMood() {
@@ -313,12 +418,24 @@ static int animMs() {
 void PetDash::popup(Page page) {
     if (m_pet->locked()) page = Page::Home;
     if (m_opening) return;
+    const bool takeOver = m_takeOver;
+    m_takeOver = false;
     if (isVisible()) { go(page); return; }
+    m_asBody = takeOver;
+    enter(page);
     m_genie->stop();                                  // 還在收起的話，直接接手
-    applyTheme(m_pet->bodyColor());
+    m_pet->m_bubble.hide();
+    if (m_pet->isVisible()) {                         // 還在半空中就被點：先站好，手和道具才對得起來
+        m_pet->m_velocity = QPointF();
+        m_pet->m_pos.setY(m_pet->area().bottom() + 1 - m_pet->height());
+        m_pet->move(m_pet->m_pos.toPoint());
+    }
+    m_full = m_focusOpen = false;
+    m_where = Above;
+    m_glide = false;
+    applyTheme(m_pet->menuLook());
     restyleEdits();
     applyStyle();
-    m_page = page;
     m_scroll = 0;
     m_confirmKey.clear();
     m_footerH = 0;
@@ -328,10 +445,13 @@ void PetDash::popup(Page page) {
     follow();
     updateMood();
     m_tick.start(250);
-    if (!useAnim()) {
-        m_pet->setHeld(true);
+    if (useAnim()) m_wave.start();
+    if (!useAnim() || takeOver) {                     // 選單已經是放大的寵物：同一隻直接換內容
+        m_pet->setHeld(m_bodyStyle);
         show();
         armOutside();
+        syncProps();
+        raiseProps();
         update();
         return;
     }
@@ -340,25 +460,41 @@ void PetDash::popup(Page page) {
     const QRect petRect = m_pet->geometry();
     const int ms = animMs();
     m_opening = true;
-    m_pet->setHeld(true);                             // 寵物「變成」這個面板
-    auto done = [this] { m_opening = false; show(); armOutside(); update(); };
+    m_pet->setHeld(m_bodyStyle);                      // 寵物身體：牠「變成」這個面板；其他樣式牠留在旁邊陪看
+    auto done = [this] { m_opening = false; show(); syncProps(); armOutside(); raiseProps(); update(); };
     if (m_bodyStyle) {
         const DeskPet::PetBody bd = m_pet->body(m_act, 0);
         const double s = m_pet->spriteScale();
         const QRectF r0(petRect.x() + bd.crop.x() * s, petRect.y() + bd.crop.y() * s, bd.crop.width() * s, bd.crop.height() * s);
         m_genie->run(QRectF(r0).united(card).adjusted(-12, -12, 12, 12).toAlignedRect(), true, ms,
-                     growDraw(bd, pm, r0, card, s, m_hs, m_em), done);
+                     growDraw(bd, pm, r0, card, s, m_hs), done);
     } else {
         const QRect pet(petRect.center() - QPoint(48, 40), QSize(96, 80));
-        m_genie->run(card.adjusted(-8, -8, 8, 8).united(pet), true, ms, genieDraw(pm, card, petRect.center()), done);
+        if (PetShow::hasProps(m_show)) {
+            m_pet->setMode(DeskPet::Mode::Sit, 0);
+            m_genie->run(card.united(PetShow::bounds(scene())).adjusted(-60, -40, 60, 8), true, ms * 7 / 4, PetShow::opening(pm, card, scene()), done);
+        } else m_genie->run(card.adjusted(-8, -8, 8, 8).united(pet), true, ms, genieDraw(pm, card, petRect.center()), done);
     }
 }
 
-void PetDash::go(Page page) {
+// 名字欄和其他頁共用同一個輸入框：進來帶入目前的名字，離開就清掉
+void PetDash::enter(Page page) {
+    if (page == Page::Pet) m_in[0]->setText(m_pet->m_name);
+    else if (m_page == Page::Pet) m_in[0]->clear();
     m_page = page;
+    applyStyle();
+}
+
+void PetDash::go(Page page) {
+    enter(page);
     m_scroll = 0;
     m_confirmKey.clear();
     for (auto &e : m_enter) e = nullptr;
+    if (m_show == "tv" && useAnim() && isVisible()) {           // 按遙控器轉台：先雜訊，再出現新的一頁
+        m_stage->press();
+        m_static.start();
+        for (int i = 1; i <= 6; ++i) QTimer::singleShot(i * 45, this, [this] { update(); });
+    }
     relayout();
     update();
     if (page == Page::Quick || page == Page::Terminal || page == Page::AddAccount || page == Page::Courses)
@@ -372,7 +508,7 @@ void PetDash::openApp() {
 }
 
 void PetDash::flash(const QString &text) {
-    if (!isVisible()) return;
+    if (!busy()) return;
     m_toast = text;
     m_toastTimer.start(4500);
     update();
@@ -380,9 +516,12 @@ void PetDash::flash(const QString &text) {
 
 void PetDash::hideEvent(QHideEvent *) {
     m_tick.stop();
+    m_wave.stop();
     m_outside.stop();
-    m_drag = false;
+    m_drag = m_press = false;
+    m_mouse = QPoint(-1, -1);
     m_confirmKey.clear();
+    m_stage->hide();
     if (m_opening) return;
     if (m_skipAnim || QCoreApplication::closingDown()) { m_skipAnim = false; m_pet->setHeld(false); return; }
     if (!useAnim()) { m_pet->setHeld(false); return; }
@@ -395,10 +534,12 @@ void PetDash::hideEvent(QHideEvent *) {
         const double s = m_pet->spriteScale();
         const QRectF r0(petRect.x() + bd.crop.x() * s, petRect.y() + bd.crop.y() * s, bd.crop.width() * s, bd.crop.height() * s);
         m_genie->run(QRectF(r0).united(card).adjusted(-12, -12, 12, 12).toAlignedRect(), false, animMs(),
-                     growDraw(bd, pm, r0, card, s, m_hs, m_em), done);
+                     growDraw(bd, pm, r0, card, s, m_hs), done);
     } else {
         const QRect pet(petRect.center() - QPoint(48, 40), QSize(96, 80));
-        m_genie->run(card.adjusted(-8, -8, 8, 8).united(pet), false, animMs(), genieDraw(pm, card, petRect.center()), done);
+        if (PetShow::hasProps(m_show) && m_pet->isVisible())
+            m_genie->run(card.united(PetShow::bounds(scene())).adjusted(-60, -40, 60, 8), false, animMs() * 5 / 4, PetShow::opening(pm, card, scene()), done);
+        else m_genie->run(card.adjusted(-8, -8, 8, 8).united(pet), false, animMs(), genieDraw(pm, card, petRect.center()), done);
     }
 }
 
@@ -409,60 +550,167 @@ bool PetDash::confirm(const QString &key) {
 }
 
 // 卡片站在寵物原本的位置：底邊對齊寵物的腳，水平置中
-void PetDash::follow() {
+void PetDash::follow() { place(width(), height(), true); }
+
+void PetDash::swapTo(const QRect &g) {
+    if (g.size() != geometry().size() && isVisible()) {
+        // 透明視窗改大小時，Windows 會先拿舊畫面裁一塊來墊，看起來像閃一下。先畫好新的，再連同位置一起交給它。
+        const qreal dpr = devicePixelRatioF();
+        m_next = g.size();
+        QImage img(g.size() * dpr, QImage::Format_ARGB32_Premultiplied);
+        img.setDevicePixelRatio(dpr);
+        img.fill(Qt::transparent);
+        { QPainter p(&img); p.setFont(font()); paintAll(p); }
+        m_next = QSize();
+        const HWND hwnd = reinterpret_cast<HWND>(winId());
+        RECT now;
+        GetWindowRect(hwnd, &now);
+        const HDC screen = GetDC(nullptr), mem = CreateCompatibleDC(screen);
+        const HBITMAP bmp = img.toHBITMAP();
+        const HGDIOBJ old = SelectObject(mem, bmp);
+        POINT at{ now.left + LONG(qRound((g.x() - x()) * dpr)), now.top + LONG(qRound((g.y() - y()) * dpr)) }, from{ 0, 0 };
+        SIZE size{ img.width(), img.height() };
+        BLENDFUNCTION blend{ AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        UpdateLayeredWindow(hwnd, screen, &at, &size, mem, &from, 0, &blend, ULW_ALPHA);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        ReleaseDC(nullptr, screen);
+        setGeometry(g);
+        SendMessageW(hwnd, WM_MOVE, 0, MAKELPARAM(at.x, at.y));      // 上面那樣換 Windows 不會通知 Qt，自己補
+        SendMessageW(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(size.cx, size.cy));
+        return;
+    }
+    setGeometry(g);
+}
+
+// 大小和位置一次換好：分兩次的話，換頁時會看到半張面板跳一下
+void PetDash::place(int w, int h, bool glide) {
+    auto to = [this, w, h](int x, int y) { const QRect g(x, y, w, h); if (geometry() != g) swapTo(g); };      // 每 40 毫秒會叫一次：沒動就別碰視窗
+    if (m_drag) return;                                         // 拖的時候由滑鼠決定位置
     const QRect pr = m_pet->geometry();
     QScreen *s = QApplication::screenAt(pr.center());
     const QRect a = (s ? s : QApplication::primaryScreen())->availableGeometry();
-    const int x = qBound(a.left() + 4, pr.center().x() - width() / 2, a.right() - width() - 4);
-    const int y = qBound(a.top() + 2, pr.bottom() - height() + 1, a.bottom() - height() - 2);
-    move(x, y);
+    if (m_show == "side") {                                    // 貼在螢幕右邊
+        to(a.right() - w + kM - 8, a.top() + qMax(8 - kM, (a.height() - h) / 2));
+        return;
+    }
+    if (!m_bodyStyle) {                                         // 浮在寵物頭上
+        // 寵物在地上：畫面在牠上方。被抓起來或丟到空中：上面放不下就換到下面或旁邊，繼續播
+        const PetShow::Room m = PetShow::room(m_show);
+        const bool air = m_pet->m_mode == DeskPet::Mode::Grab || m_pet->m_mode == DeskPet::Mode::Fall;
+        const int fs = m_show == "scroll" ? 26 : m.frameBottom;
+        const int vw = w - 2 * kM + 2 * fs, vh = h - kMT - kMB + m.frameTop + m.frameBottom;              // 看得見的大小
+        const int beside = qMax(m.gapMin, 13 * int(m_pet->spriteScale()));                               // 旁邊要留給道具的寬度
+        const int slack[] = { pr.top() - a.top() - 4 - vh - m.gapMin, a.bottom() - pr.bottom() - 4 - vh - m.gapMin,
+                              pr.left() - a.left() - 4 - vw - beside, a.right() - pr.right() - 4 - vw - beside };
+        if (!air) m_where = Above;
+        else if (slack[m_where] < 0) {
+            m_where = Above;
+            for (int i = Below; i <= Right; ++i) if (slack[m_where] < 0 && slack[i] > slack[m_where]) m_where = Where(i);
+        }
+        QPoint to2;
+        if (m_where == Above || m_where == Below) {
+            const int fx = qBound(a.left() + 6 - kM, pr.center().x() - w / 2, a.right() - w + kM - 6);
+            m_gap = qBound(m.gapMin, m.gapMin + slack[m_where], m.gapMax);
+            to2 = m_where == Above ? QPoint(fx, qMax(a.top() + 4 + m.frameTop - kMT, pr.top() - m_gap - m.frameBottom + kMB - h))
+                                   : QPoint(fx, qMin(a.bottom() - 4 - m.frameBottom + kMB - h, pr.bottom() + m_gap + m.frameTop - kMT));
+        } else {
+            const int gap = qBound(beside, beside + slack[m_where], qMax(beside, m.gapMax));
+            const int y = qBound(a.top() + 4 + m.frameTop - kMT, pr.center().y() - h / 2, a.bottom() - 4 - m.frameBottom + kMB - h);
+            to2 = m_where == Left ? QPoint(pr.left() - gap - fs + kM - w, y) : QPoint(pr.right() + gap + fs - kM, y);
+        }
+        if (PetShow::hasProps(m_show)) m_pet->m_dir = m_where == Left ? -1 : m_where == Right ? 1 : pr.center().x() > a.center().x() ? -1 : 1;      // 面向畫面或螢幕中間
+        if (air && !m_glide) { m_glide = true; m_pet->raise(); raiseProps(); }
+        const QPoint d = to2 - pos();
+        if (glide && m_glide && useAnim() && isVisible() && d.manhattanLength() > 4) to2 = pos() + QPoint(qRound(d.x() * 0.36), qRound(d.y() * 0.36));   // 滑過去，不用跳的
+        else if (!air) m_glide = false;
+        to(to2.x(), to2.y());
+        syncProps();
+        return;
+    }
+    const int x = qBound(a.left() + 4, pr.center().x() - w / 2, a.right() - w - 4);
+    const int y = qBound(a.top() + 2, pr.bottom() - h + 1, a.bottom() - h - 2);
+    to(x, y);
 }
 
 void PetDash::relayout() {
     QScreen *s = QApplication::screenAt(m_pet->geometry().center());
     const QRect a = (s ? s : QApplication::primaryScreen())->availableGeometry();
-    const int maxH = qMin(kMaxH, a.height() - 24);
+    const PetShow::Room rm = PetShow::room(m_show);
+    const int maxH = m_bodyStyle ? qMin(kMaxH, a.height() - 8)
+                   : m_show == "side" ? a.height() - 24 + 2 * kM
+                   : a.height() - m_pet->height() - 8 - rm.gapMin - rm.frameTop - rm.frameBottom + kMT + kMB;
     m_content = run(nullptr);
     const int fixedH = topH() + botH() + m_footerH;
     const int bodyH = qMin(m_content + 6, qMax(160, maxH - fixedH));
     m_scroll = qBound(0, m_scroll, qMax(0, m_content + 6 - bodyH));
-    const int h = fixedH + bodyH;
-    if (h != height()) { resize(kW, h); follow(); }
+    int h = fixedH + bodyH;
+    if (m_bodyStyle) h = qMin((h + 9) / 10, (a.height() - 4) / 10) * 10;      // 高度剛好是整數格，像素才不會大小不一
+    if (h == height() && kW == width()) return;
+    const QPoint keep = pos() + QPoint(width() / 2, height());
+    if (m_drag) swapTo(QRect(keep - QPoint(kW / 2, h), QSize(kW, h))); else place(kW, h);
+    if (isVisible()) repaint();                                 // 馬上補上新內容，不留舊畫面
 }
 
 void PetDash::mousePressEvent(QMouseEvent *e) {
-    const QPoint pt = e->position().toPoint();
-    for (int i = m_hits.size() - 1; i >= 0; --i) {
-        const Hit h = m_hits.at(i);
-        if (h.r.contains(pt) && (h.clip.isNull() || h.clip.contains(pt))) {
+    if (e->button() != Qt::LeftButton) return;
+    m_press = true;
+    m_pressAt = e->globalPosition().toPoint();
+    m_dragOff = m_pressAt - frameGeometry().topLeft();
+}
+
+// 按住哪裡都能拖（按鈕上也行，沒移動才算點）：面板跟著走，寵物的位置也一起更新，收起時就縮回現在這個位置
+void PetDash::mouseMoveEvent(QMouseEvent *e) {
+    if (m_press && !m_drag && m_show != "side" && (e->globalPosition().toPoint() - m_pressAt).manhattanLength() > 7) {
+        m_drag = true;
+        if (!m_bodyStyle) m_pet->setMode(DeskPet::Mode::Grab, 0);      // 連寵物一起拎起來
+        setCursor(Qt::SizeAllCursor);
+    }
+    if (!m_drag) {
+        m_mouse = e->position().toPoint();
+        int at = -1;
+        for (int i = m_hits.size() - 1; i >= 0 && at < 0; --i)
+            if (m_hits.at(i).r.contains(m_mouse) && (m_hits.at(i).clip.isNull() || m_hits.at(i).clip.contains(m_mouse))) at = i;
+        if (at != m_hotHit) { m_hotHit = at; setCursor(at >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor); update(); }
+        return;
+    }
+    const QPoint g = e->globalPosition().toPoint();
+    QScreen *s = QApplication::screenAt(g);
+    const QRect a = (s ? s : QApplication::primaryScreen())->availableGeometry();
+    const int under = m_pet->height() + m_gap + PetShow::room(m_show).frameBottom - kMB;      // 面板底下還要留給寵物的高度
+    const QPoint tl(qBound(a.left(), g.x() - m_dragOff.x(), a.right() + 1 - width()),
+                    qBound(a.top() - (m_bodyStyle ? 0 : kMT), g.y() - m_dragOff.y(), a.bottom() + 1 - height() - (m_bodyStyle ? 0 : under)));
+    move(tl);
+    m_pet->m_pos = QPointF(tl.x() + width() / 2 - m_pet->width() / 2,
+                           m_bodyStyle ? tl.y() + height() - m_pet->height() : tl.y() + height() + under - m_pet->height());
+    m_pet->move(m_pet->m_pos.toPoint());
+    syncProps();
+}
+
+void PetDash::mouseReleaseEvent(QMouseEvent *e) {
+    const bool press = m_press && e->button() == Qt::LeftButton;
+    m_press = false;
+    if (!m_drag) {
+        const QPoint pt = e->position().toPoint();
+        for (int i = m_hits.size() - 1; press && i >= 0; --i) {
+            const Hit h = m_hits.at(i);
+            if (!h.r.contains(pt) || !(h.clip.isNull() || h.clip.contains(pt))) continue;
             h.fn();
             if (isVisible()) { relayout(); update(); }
             return;
         }
+        return;
     }
-    if (e->button() == Qt::LeftButton) {
-        m_drag = true;
-        m_dragOff = e->globalPosition().toPoint() - frameGeometry().topLeft();
-        setCursor(Qt::SizeAllCursor);
-    }
+    m_drag = false;
+    unsetCursor();
+    if (m_bodyStyle) return;
+    m_pet->m_velocity = QPointF();
+    m_pet->m_dragged = false;
+    m_pet->setMode(DeskPet::Mode::Fall, 0);                     // 放手：寵物落地，面板跟著牠
 }
 
-// 沒點到按鈕的地方都能拖：面板跟著走，寵物的位置也一起更新，收起時就縮回現在這個位置
-void PetDash::mouseMoveEvent(QMouseEvent *e) {
-    if (!m_drag) return;
-    const QPoint g = e->globalPosition().toPoint();
-    QScreen *s = QApplication::screenAt(g);
-    const QRect a = (s ? s : QApplication::primaryScreen())->availableGeometry();
-    const QPoint tl(qBound(a.left(), g.x() - m_dragOff.x(), a.right() + 1 - width()),
-                    qBound(a.top(), g.y() - m_dragOff.y(), a.bottom() + 1 - height()));
-    move(tl);
-    m_pet->m_pos = QPointF(tl.x() + width() / 2 - m_pet->width() / 2, tl.y() + height() - m_pet->height() - 1);
-    m_pet->move(m_pet->m_pos.toPoint());
-}
-
-void PetDash::mouseReleaseEvent(QMouseEvent *) {
-    if (m_drag) { m_drag = false; unsetCursor(); }
-}
+void PetDash::leaveEvent(QEvent *) { m_mouse = QPoint(-1, -1); m_hotHit = -1; update(); }
 
 void PetDash::keyPressEvent(QKeyEvent *e) {
     if (e->key() == Qt::Key_Escape) hide(); else QWidget::keyPressEvent(e);
@@ -474,27 +722,45 @@ void PetDash::wheelEvent(QWheelEvent *e) {
     update();
 }
 
-void PetDash::paintEvent(QPaintEvent *) {
-    QPainter p(this);
+void PetDash::paintEvent(QPaintEvent *e) {
+    // 滑動和水面的重畫請求會被併成一次；範圍比水大就要整個畫，不然其他地方會被擦成空白、閃一下
+    const bool waterOnly = m_waveFrame && m_tank.contains(e->region().boundingRect());
+    m_waveFrame = waterOnly;
+    if (waterOnly) {                                            // 只有水在動：底圖貼回去，再畫一次水
+        QPainter p(this);
+        p.setClipRect(m_tank.intersected(QRect(0, m_bodyTop, kW, m_bodyBottom - m_bodyTop)));
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.drawPixmap(0, 0, m_back);
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto hits = m_hits;
+        const int y = m_y, off = m_off;
+        m_p = &p;
+        m_inBody = true;
+        m_tankPaint();
+        m_hits = hits; m_y = y; m_off = off;
+        m_p = nullptr;
+        return;
+    }
+    if (m_snap) { QPainter p(this); paintAll(p); return; }      // 拍給開關動畫用
+    const qreal dpr = devicePixelRatioF();
+    if (m_back.size() != size() * dpr) m_back = QPixmap(size() * dpr);
+    m_back.setDevicePixelRatio(dpr);
+    m_back.fill(Qt::transparent);
+    { QPainter p(&m_back); paintAll(p); }
+    QPainter(this).drawPixmap(0, 0, m_back);
+}
+
+void PetDash::paintAll(QPainter &p) {
     p.setRenderHint(QPainter::Antialiasing);
     if (m_bodyStyle) {
-        if (!m_snap) drawShell(p, m_pet->body(m_act, 0), QRectF(0, 0, width(), height()), m_hs, m_em);
-        p.setPen(Qt::NoPen);
-        p.setBrush(kPaper);
-        p.drawRoundedRect(paper(), 16, 16);
+        if (!m_snap) drawShell(p, m_pet->body(m_act, 0), QRectF(0, 0, width(), height()), m_hs);
     } else {
-        QPainterPath path;
-        path.addRoundedRect(QRectF(1, 1, width() - 2, height() - 2), 20, 20);
-        p.setPen(Qt::NoPen);
-        p.setBrush(kPaper);
-        p.drawPath(path);
-        QPainterPath band;                                      // 標題帶：寵物主色的淡色
-        band.addRect(QRectF(0, 0, width(), topH()));
-        p.setBrush(kSoft);
-        p.drawPath(path.intersected(band));
-        p.setPen(QPen(kAccent, 2));
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(path);
+        if (PetShow::hasProps(m_show)) PetShow::frame(p, m_show, paper(), scene());
+        else {
+            PetPaint::shadow(p, paper(), 30, kInk, 18, 0.6);
+            PetPaint::pearl(p, paper(), 30, kPaper, kBg);
+        }
     }
 
     for (bool &u : m_inUsed) u = false;
@@ -507,8 +773,26 @@ void PetDash::paintEvent(QPaintEvent *) {
         const double r = double(viewH) / (m_content + 6);
         const int th = qMax(24, int(viewH * r)), ty = m_bodyTop + int((viewH - th) * (double(m_scroll) / qMax(1, m_content + 6 - viewH)));
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor(154, 107, 63, 90));
-        p.drawRoundedRect(QRect(width() - (m_bodyStyle ? m_ix + 3 : 7), ty, 3, th), 1.5, 1.5);
+        { QColor k = kAccent; k.setAlpha(110); p.setBrush(k); }
+        p.drawRoundedRect(QRect(width() - (m_bodyStyle ? m_ix + 5 : kM + 7), ty, 3, th), 1.5, 1.5);
+    }
+    if (m_static.isValid()) {                                   // 電視轉台的雜訊
+        const double q = m_static.elapsed() / 230.0;
+        if (q >= 1) m_static.invalidate();
+        else {
+            static const QPixmap noise = [] {
+                QImage n(128, 128, QImage::Format_RGB32);
+                for (int y = 0; y < 128; ++y) for (int x = 0; x < 128; ++x) { const int v = QRandomGenerator::global()->bounded(40, 235); n.setPixel(x, y, qRgb(v, v, v)); }
+                return QPixmap::fromImage(n);
+            }();
+            QPainterPath scr;
+            scr.addRoundedRect(paper(), 22, 22);
+            p.save();
+            p.setClipPath(scr);
+            p.setOpacity(1 - q * q);
+            p.drawTiledPixmap(paper().toAlignedRect(), noise, QPoint(QRandomGenerator::global()->bounded(128), QRandomGenerator::global()->bounded(128)));
+            p.restore();
+        }
     }
     if (!m_toast.isEmpty()) {                                   // 取代程式下方的訊息列
         const QFont f = fnt(12);
@@ -560,17 +844,84 @@ void PetDash::tap(const QRect &r, std::function<void()> fn) {
     m_hits.append({ r.translated(0, m_off), clip, std::move(fn) });
 }
 
+bool PetDash::hot(const QRect &r) const { return !m_snap && r.contains(m_mouse) && (!m_inBody || (m_mouse.y() >= m_bodyTop && m_mouse.y() <= m_bodyBottom)); }
+
 void PetDash::button(const QRect &r, const QString &t, std::function<void()> fn, bool primary, const QColor &ink) {
     if (!m_p) return;
-    m_p->setPen(Qt::NoPen);
-    m_p->setBrush(primary ? kAccent : kSoft);
     const QRect rr = r.translated(0, m_off);
-    m_p->drawRoundedRect(rr, rr.height() / 2.0, rr.height() / 2.0);
-    const QFont f = fnt(12, primary);
+    const bool on = hot(rr);
+    if (primary) PetPaint::pearl(*m_p, rr, rr.height() / 2.0, kAccent.lighter(on ? 135 : 120), kAccent.lighter(on ? 112 : 100));
+    else { m_p->setPen(Qt::NoPen); m_p->setBrush(on ? kTrack : kSoft); m_p->drawRoundedRect(rr, rr.height() / 2.0, rr.height() / 2.0); }
+    const QFont f = fnt(12, true);
     m_p->setFont(f);
     m_p->setPen(primary ? QColor("#fffcf5") : (ink.isValid() ? ink : kInk));
     m_p->drawText(rr, Qt::AlignCenter, QFontMetrics(f).elidedText(t, Qt::ElideRight, rr.width() - 8));
     tap(r, std::move(fn));
+}
+
+void PetDash::glyph(const QRect &r, const QString &name, int px, const QColor &c, bool fill) {
+    if (m_p) PetPaint::icon(*m_p, r.translated(0, m_off), name, px, c, fill);
+}
+
+void PetDash::iconButton(const QRect &r, const QString &name, std::function<void()> fn, bool primary) {
+    button(r, QString(), std::move(fn), primary);
+    glyph(r, name, int(r.height() * 0.62), primary ? QColor("#fffcf5") : kAccent);
+}
+
+// 裝水的容器：level 是水位（0～1）。字會畫兩次，水面上深色、水裡淺色，才都看得清楚
+void PetDash::water(const QRectF &at, double radius, double level, const std::function<void(const QColor &)> &words) {
+    if (!m_p) return;
+    const QRectF r = at.translated(0, m_off);
+    m_tank = r.toAlignedRect();
+    if (!m_waveFrame) m_tankPaint = [this, y = m_y, off = m_off, args = m_tankArgs] {
+        m_y = y; m_off = off;
+        if (args.isNull()) homeMini(); else blockHours(args.x(), args.width(), args.height());
+    };
+    QPainterPath tank;
+    tank.addRoundedRect(r, radius, radius);
+    const double t = useAnim() ? (QDateTime::currentMSecsSinceEpoch() % 1000000) / 1000.0 : 0;
+    const double amp = qMin(4.0, r.height() * 0.04), top = r.bottom() - r.height() * qBound(0.0, level, 1.0);
+    auto wave = [&](double shift, double speed, double lift) {
+        QPainterPath w;
+        w.moveTo(r.left(), r.bottom());
+        for (double x = r.left(); x <= r.right() + 3; x += 3) w.lineTo(x, top - lift + amp * std::sin(x / 34.0 + shift + t * speed));
+        w.lineTo(r.right() + 3, r.bottom());
+        w.closeSubpath();
+        return w.intersected(tank);
+    };
+    m_p->setPen(Qt::NoPen);
+    m_p->setBrush(kSoft);
+    m_p->drawPath(tank);
+    QPainterPath front;
+    if (level > 0) {
+        QColor back = kAccent;
+        back.setAlpha(90);
+        m_p->setBrush(back);
+        m_p->drawPath(wave(2.1, -0.9, 4));
+        front = wave(0, 1.3, 0);
+        QLinearGradient g(0, top, 0, r.bottom());
+        g.setColorAt(0, kAccent.lighter(128));
+        g.setColorAt(1, kAccent);
+        m_p->setBrush(g);
+        m_p->drawPath(front);
+    }
+    m_p->save();
+    m_p->setClipPath(tank.subtracted(front), Qt::IntersectClip);
+    words(kInk);
+    m_p->restore();
+    if (level > 0) {
+        m_p->save();
+        m_p->setClipPath(front, Qt::IntersectClip);
+        words(QColor("#fffcf5"));
+        m_p->restore();
+    }
+    QLinearGradient rim(r.topLeft(), r.bottomLeft());
+    rim.setColorAt(0, QColor(255, 255, 255, 190));
+    rim.setColorAt(0.4, QColor(255, 255, 255, 20));
+    rim.setColorAt(1, QColor(255, 255, 255, 80));
+    m_p->setPen(QPen(QBrush(rim), 1.5));
+    m_p->setBrush(Qt::NoBrush);
+    m_p->drawRoundedRect(r.adjusted(1, 1, -1, -1), radius - 1, radius - 1);
 }
 
 void PetDash::rule() {
@@ -637,6 +988,48 @@ void PetDash::toggleRow(const QString &name, bool on, std::function<void()> fn) 
     m_y += h + 2;
 }
 
+void PetDash::card(const char *icon, const QString &name, const QString &sub, const char *tail, std::function<void()> fn, bool chosen, int keep) {
+    constexpr int h = 46;
+    const QRect box(kPad, m_y, kInner, h);
+    const int left = *icon ? 46 : 14, room = kInner - left - keep;
+    const bool sw = !qstrcmp(tail, "on") || !qstrcmp(tail, "off");
+    if (m_p) {
+        const QRect r = box.translated(0, m_off);
+        m_p->setPen(chosen ? QPen(kAccent, 2) : QPen(Qt::NoPen));
+        m_p->setBrush(chosen || (fn && hot(r)) ? kSoft : kCard);
+        m_p->drawRoundedRect(QRectF(r).adjusted(1, 1, -1, -1), 17, 17);
+        m_p->setFont(fnt(13, true));
+        m_p->setPen(kInk);
+        m_p->drawText(QRect(r.left() + left, r.top() + 6, room, 18), Qt::AlignVCenter, QFontMetrics(m_p->font()).elidedText(name, Qt::ElideRight, room));
+        m_p->setFont(fnt(11));
+        m_p->setPen(kMuted);
+        m_p->drawText(QRect(r.left() + left, r.top() + 24, room, 16), Qt::AlignVCenter, QFontMetrics(m_p->font()).elidedText(sub, Qt::ElideRight, room));
+        if (sw) {
+            const bool on = !qstrcmp(tail, "on");
+            const QRect tr(r.right() - 50, r.top() + 13, 38, 20);
+            m_p->setPen(Qt::NoPen);
+            m_p->setBrush(on ? kAccent : kTrack);
+            m_p->drawRoundedRect(tr, 10, 10);
+            m_p->setBrush(QColor("#fffcf5"));
+            m_p->drawEllipse(QRect(tr.left() + (on ? 20 : 2), tr.top() + 2, 16, 16));
+        }
+    }
+    if (*icon) glyph(QRect(kPad + 11, m_y + 12, 24, 22), QString::fromLatin1(icon), 21, kAccent);
+    if (*tail && !sw) glyph(QRect(kPad + kInner - 34, m_y + 12, 22, 22), QString::fromLatin1(tail), 20, kAccent);
+    if (fn) tap(box, std::move(fn));
+    m_y += h + 6;
+}
+void PetDash::pickCard(const char *icon, const QString &name, const QString &id, const QList<QPair<QString, QString>> &all, const QStringList &hints, int at, std::function<void(const QString &)> choose) {
+    const QString key = QStringLiteral("pick:") + id;
+    const bool open = m_open.contains(key);
+    card(icon, name, QStringLiteral("現在是「%1」").arg(all.at(at).second), open ? "expand_less" : "expand_more", [this, key, open] {
+        m_open.removeIf([](const QString &k) { return k.startsWith(QLatin1String("pick:")); });
+        if (!open) m_open.insert(key);
+    });
+    for (int i = 0; open && i < all.size(); ++i)
+        card("", all.at(i).second, hints.value(i), i == at ? "check" : "", [this, key, choose, v = all.at(i).first] { m_open.remove(key); choose(v); }, i == at);
+    if (open) m_y += 8;
+}
 void PetDash::segRow(const QString &name, const QStringList &labels, int current, std::function<void(int)> fn) {
     const int h = 28, bw = 50, total = labels.size() * (bw + 4) - 4;
     if (m_p) {
@@ -657,8 +1050,8 @@ void PetDash::stepRow(const QString &name, const QString &value, std::function<v
         m_p->drawText(QRect(kPad, m_y + m_off, 110, h), Qt::AlignVCenter, name);
     }
     const int vx = kPad + 112;
-    button(QRect(vx, m_y, 26, h), QStringLiteral("‹"), std::move(dec));
-    button(QRect(kPad + kInner - 26, m_y, 26, h), QStringLiteral("›"), std::move(inc));
+    iconButton(QRect(vx, m_y, 28, h), QStringLiteral("chevron_left"), std::move(dec));
+    iconButton(QRect(kPad + kInner - 28, m_y, 28, h), QStringLiteral("chevron_right"), std::move(inc));
     if (m_p) {
         m_p->setFont(fnt(13, true));
         m_p->setPen(kInk);
@@ -724,43 +1117,43 @@ int PetDash::run(QPainter *p) {
         { int(Page::AddAccount), QStringLiteral("新增帳號") }, { int(Page::Courses), QStringLiteral("課程") },
         { int(Page::Work), QStringLiteral("工作紀錄") }, { int(Page::Quick), QStringLiteral("指令搜尋") },
         { int(Page::Terminal), QStringLiteral("迷你終端機") }, { int(Page::Settings), QStringLiteral("設定") },
-        { int(Page::Help), QStringLiteral("說明") }, { int(Page::Games), QStringLiteral("小遊戲") } };
-    const Page back = m_page == Page::AddAccount ? Page::Accounts : Page::Home;
+        { int(Page::Help), QStringLiteral("說明") }, { int(Page::Games), QStringLiteral("小遊戲") }, { int(Page::Pet), QStringLiteral("編輯寵物") } };
+    const Page back = m_page == Page::AddAccount ? Page::Accounts : m_page == Page::Pet ? Page::Settings : Page::Home;
     const QString date = QLocale(QLocale::Chinese).toString(now.date(), QStringLiteral("M月d日 dddd"));
 
     if (m_bodyStyle) {                                          // 眼睛在外殼上，標題放在肚子最上面
-        m_y = m_headPx + 8;
+        m_y = m_headPx + 14;
+        const int hx = kPad + 9, hw = kInner - 18;               // 肚子上面是圓角，標題往內縮
         if (m_page == Page::Home) {
-            text(m_pet->m_name, kPad, kInner - 60, 16, kInk, true);
-            text(now.toString(QStringLiteral("HH:mm")), kPad, kInner, 14, kMuted, false, Qt::AlignRight);
-            m_y += 22;
-            line(sub.join(QStringLiteral(" · ")) + QStringLiteral(" · ") + date, kPad, kInner, 11, kMuted);
+            text(m_pet->m_name, hx, hw - 60, 18, kInk, true);
+            text(now.toString(QStringLiteral("HH:mm")), hx, hw, 14, kMuted, false, Qt::AlignRight);
+            m_y += 24;
+            line(sub.join(QStringLiteral("，")) + QStringLiteral("　") + date, hx, hw, 12, kMuted);
         } else {
-            button(QRect(kPad, m_y, 30, 28), QStringLiteral("‹"), [this, back] { go(back); });
-            if (m_p) { m_p->setFont(fnt(16, true)); m_p->setPen(kInk); m_p->drawText(QRect(kPad + 40, m_y, kInner - 40, 28), Qt::AlignVCenter, titles.value(int(m_page))); }
+            iconButton(QRect(hx, m_y, 30, 30), QStringLiteral("arrow_back"), [this, back] { go(back); });
+            if (m_p) { m_p->setFont(fnt(16, true)); m_p->setPen(kInk); m_p->drawText(QRect(hx + 42, m_y, hw - 42, 30), Qt::AlignVCenter, titles.value(int(m_page))); }
         }
-    } else {                                                    // 簡約卡片：標題帶放寵物肖像
+    } else if (topH() > kMT + 10) {                              // 浮動樣式：標題放寵物肖像（迷你沒有標題）
         const QImage face = m_pet->portrait(m_act, int(QDateTime::currentMSecsSinceEpoch() / 400));
         auto drawFace = [&](const QRect &r) { if (m_p && !face.isNull()) m_p->drawImage(r, face); };
         if (m_page == Page::Home) {
-            drawFace(QRect(kPad, 9, 60, 48));
-            m_y = 12;
-            text(m_pet->m_name, kPad + 70, kInner - 130, 16, kInk, true);
+            drawFace(QRect(kPad, kMT + 11, 60, 48));
+            m_y = kMT + 15;
+            text(m_pet->m_name, kPad + 70, kInner - 130, 18, kInk, true);
             text(now.toString(QStringLiteral("HH:mm")), kPad, kInner, 14, kMuted, false, Qt::AlignRight);
-            m_y += 22;
-            line(sub.join(QStringLiteral(" · ")), kPad + 70, kInner - 70, 11, kMuted);
-            m_y += 15;
-            line(date, kPad + 70, kInner - 70, 11, kMuted);
+            m_y += 24;
+            line(sub.join(QStringLiteral("，")) + QStringLiteral("　") + date, kPad + 70, kInner - 70, 12, kMuted);
         } else {
-            m_y = 12;
-            button(QRect(kPad, m_y, 30, 28), QStringLiteral("‹"), [this, back] { go(back); });
-            if (m_p) { m_p->setFont(fnt(16, true)); m_p->setPen(kInk); m_p->drawText(QRect(kPad + 40, m_y, kInner - 90, 28), Qt::AlignVCenter, titles.value(int(m_page))); }
-            drawFace(QRect(kW - kPad - 44, 10, 44, 35));
+            m_y = kMT + 14;
+            iconButton(QRect(kPad, m_y, 30, 30), QStringLiteral("arrow_back"), [this, back] { go(back); });
+            if (m_p) { m_p->setFont(fnt(16, true)); m_p->setPen(kInk); m_p->drawText(QRect(kPad + 42, m_y, kInner - 92, 30), Qt::AlignVCenter, titles.value(int(m_page))); }
+            drawFace(QRect(kW - kPad - 44, kMT + 11, 44, 35));
         }
     }
 
     // 內容（可捲動）
     m_off = m_bodyTop - m_scroll;
+    m_tank = QRect();
     m_y = 6;
     m_bodyEnd = -1;
     m_inBody = true;
@@ -785,6 +1178,7 @@ int PetDash::run(QPainter *p) {
         case Page::Settings: pageSettings(); break;
         case Page::Help: pageHelp(); break;
         case Page::Games: pageGames(); break;
+        case Page::Pet: pagePet(); break;
         }
     }
     if (!m_footerSeen) m_bodyEnd = m_y;
@@ -794,137 +1188,276 @@ int PetDash::run(QPainter *p) {
 
 // ───────────────────────── 首頁 ─────────────────────────
 void PetDash::pageHome() {
-    const QDateTime now = QDateTime::currentDateTime();
+    if (m_style == "mini" && !m_full) { homeMini(); return; }
     updateBlock(false);
-    // 現在該處理的事（時數進度另有區塊，不重複放）
-    const bool has = m_hasNote;
-    const QString note = m_note;
-    const int notePage = m_notePage;
-    {
-        const QString t = has ? note : QStringLiteral("目前沒有要處理的事，繼續保持。");
-        const int th = QFontMetrics(fnt(13)).boundingRect(QRect(0, 0, kInner - 20, 4000), Qt::TextWordWrap, t).height();
-        const QRect box(kPad, m_y, kInner, th + 18);
-        if (m_p) { m_p->setPen(Qt::NoPen); m_p->setBrush(has ? kSoft : QColor("#eef2e6")); m_p->drawRoundedRect(box.translated(0, m_off), 10, 10); }
-        const int sy = m_y;
-        m_y += 9;
-        text(t, kPad + 10, kInner - 20, 13, kInk);
-        m_y = sy + box.height();
-        if (has && notePage >= 0) tap(box, [this, notePage] { go(fromAppPage(notePage)); });
+    if (m_style == "wide") {                                    // 兩欄：左邊時數，右邊帳號與專注鐘
+        const int gap = 14, lw = (kInner - gap) / 2, rx = kPad + lw + gap, y0 = m_y;
+        blockHours(kPad, lw, 150);
+        blockNote(kPad, lw);
+        const int left = m_y;
+        m_y = y0;
+        blockAccount(rx, lw);
+        blockFocus(rx, lw);
+        blockWork(rx, lw);
+        m_y = qMax(left, m_y);
+        blockNav(kPad, kInner, 11);
+        return;
     }
+    blockHours(kPad, kInner, m_bodyStyle ? 116 : 132);
+    blockNote(kPad, kInner);
+    blockAccount(kPad, kInner);
+    blockWork(kPad, kInner);
+    if (m_bodyStyle) {                                          // 寵物不能太高：專注鐘要用才展開，開啟程式排進圖示裡
+        if (m_focusOpen || m_pet->m_focusUntil.isValid()) blockFocus(kPad, kInner);
+        blockNav(kPad, kInner, 6);
+        return;
+    }
+    blockFocus(kPad, kInner);
+    blockNav(kPad, kInner, 5);
+    button(QRect(kPad, m_y, kInner, 36), QStringLiteral("開啟應用程式"), [this] { openApp(); }, true);
+    m_y += 42;
+}
 
-    // 本月時數
-    rule();
-    const QDate today = now.date();
-    const QString month = today.toString(QStringLiteral("yyyy-MM"));
-    const int threshold = m_pet->setting("reportThreshold", 720).toInt();
-    bool haveMonth = false;
-    int minutes = 0;
+namespace {
+struct Hours { bool has = false; int sec = 0, threshold = 0; double level = 0; QString tip, percent; };
+Hours hoursOf(Backend *b, int threshold) {
+    static QElapsedTimer age;                                   // 水面每秒畫十幾次，資料不用每次都重算
+    static Hours h;
+    static int who = -1;
+    if (age.isValid() && age.elapsed() < 200 && h.threshold == threshold && who == b->selected()) return h;
+    age.start();
+    who = b->selected();
+    h = Hours();
+    h.threshold = threshold;
+    const QDate today = QDate::currentDate();
     for (const QVariant &v : b->reports())
-        if (v.toMap().value("month").toString() == month) { haveMonth = true; minutes = int(v.toMap().value("platform").toDouble()); }
-    const QDateTime updated = QDateTime::fromString(b->reportUpdated(), Qt::ISODate);
-    label(QStringLiteral("本月學習時數"), updated.isValid() ? QStringLiteral("資料 %1").arg(updated.toString("M/d HH:mm")) : QString());
-    const int secTop = m_y - 20;
-    if (haveMonth && threshold > 0) {
-        const bool done = minutes >= threshold;
-        m_y += text(QStringLiteral("%1 / %2").arg(hm(minutes), hm(threshold)), kPad, kInner, 14, kInk, true) + 4;
-        bar(QRect(kPad, m_y, kInner, 8), double(minutes) / threshold, done ? kOk : kAccent);
-        m_y += 14;
-        const int days = today.daysInMonth() - today.day() + 1, need = threshold - minutes;
-        m_y += text(done ? QStringLiteral("門檻達成了，辛苦了。")
-                         : QStringLiteral("還差 %1 · 剩 %2 天 · 每天約 %3 分").arg(hm(need)).arg(days).arg((need + days - 1) / days),
-                    kPad, kInner, 12, done ? kOk : kMuted);
-    } else {
-        m_y += text(haveMonth ? QStringLiteral("沒有設定時數門檻。") : QStringLiteral("還沒有本月資料。"), kPad, kInner, 13, kInk) + 6;
-        button(QRect(kPad, m_y, 96, 26), QStringLiteral("更新報表"), [this] { b->refreshReports(); }, true);
-        m_y += 26;
-    }
-    tap(QRect(kPad, secTop, kInner, m_y - secTop), [this] { go(Page::Reports); });
+        if (v.toMap().value("month").toString() == today.toString(QStringLiteral("yyyy-MM"))) { h.has = true; h.sec = qRound(v.toMap().value("platform").toDouble() * 60); }
+    if (!h.has) { h.tip = QStringLiteral("還沒有本月資料，按右上角更新"); return h; }
+    if (threshold <= 0) { h.tip = QStringLiteral("沒有設定時數門檻"); return h; }
+    const double ratio = h.sec / (threshold * 60.0);
+    h.level = qMin(1.0, ratio) * 0.9;                           // 滿了也留一點水面，看得到波浪
+    h.percent = QStringLiteral("%1%").arg(int(ratio * 100));
+    const int need = threshold * 60 - h.sec, days = today.daysInMonth() - today.day() + 1;
+    h.tip = need <= 0 ? QStringLiteral("門檻 %1 達成了，辛苦了").arg(hm(threshold))
+                      : QStringLiteral("還差 %1，剩 %2 天，每天約 %3 分").arg(hm((need + 59) / 60)).arg(days).arg((need + days * 60 - 1) / (days * 60));
+    return h;
+}
+}
 
-    // 帳號
-    rule();
+void PetDash::blockHours(int x, int w, int h) {
+    m_tankArgs = QRect(x, 0, w, h);
+    const Hours t = hoursOf(b, m_pet->setting("reportThreshold", 720).toInt());
+    const QRect box(x, m_y, w, h);
+    if (m_p) {
+        const QDateTime updated = QDateTime::fromString(b->reportUpdated(), Qt::ISODate);
+        const QRect r = box.translated(0, m_off);
+        water(box, 24, t.level, [&](const QColor &c) {
+            m_p->setPen(c);
+            m_p->setFont(fnt(13, true));
+            m_p->drawText(QRect(r.left() + 16, r.top() + 12, w - 90, 20), Qt::AlignVCenter, QStringLiteral("本月學習時數") + (t.percent.isEmpty() ? QString() : QStringLiteral("　") + t.percent));
+            int px = r.left() + 16;
+            const int base = r.top() + h / 2 + 20;
+            const QPair<QString, QString> parts[] = { { QString::number(t.sec / 3600), QStringLiteral("時") },
+                { QStringLiteral("%1").arg(t.sec / 60 % 60, 2, 10, QChar('0')), QStringLiteral("分") }, { QStringLiteral("%1").arg(t.sec % 60, 2, 10, QChar('0')), QStringLiteral("秒") } };
+            for (const auto &p : parts) {
+                m_p->setFont(fnt(44, true));
+                m_p->drawText(px, base, p.first);
+                px += QFontMetrics(m_p->font()).horizontalAdvance(p.first) + 3;
+                m_p->setFont(fnt(14, true));
+                m_p->drawText(px, base, p.second);
+                px += QFontMetrics(m_p->font()).horizontalAdvance(p.second) + 9;
+            }
+            m_p->setFont(fnt(12));
+            m_p->drawText(QRect(r.left() + 16, r.bottom() - 28, w - 32, 18), Qt::AlignVCenter, QFontMetrics(m_p->font()).elidedText(t.tip, Qt::ElideRight, w - 32));
+            if (updated.isValid())
+                m_p->drawText(QRect(r.left() + 16, r.top() + 13, w - 32 - 36, 18), Qt::AlignVCenter | Qt::AlignRight, updated.toString("M/d HH:mm"));
+        });
+        tap(box, [this] { go(Page::Reports); });
+        const bool busy = b->reportBusy();
+        iconButton(QRect(x + w - 42, m_y + 8, 30, 30), busy ? QStringLiteral("hourglass_top") : QStringLiteral("refresh"), [this, busy] { if (!busy) b->refreshReports(); });
+    }
+    m_y += h + 8;
+}
+
+void PetDash::blockNote(int x, int w) {                         // 現在該處理的事
+    const bool has = m_hasNote;
+    const int page = m_notePage;
+    QString t = has ? m_note : QStringLiteral("目前沒有要處理的事，繼續保持");
+    if (t.endsWith(QChar(0x3002))) t.chop(1);
+    const int px = QFontMetrics(fnt(13)).horizontalAdvance(t) <= w - 64 ? 13 : 12;
+    const int th = QFontMetrics(fnt(px)).boundingRect(QRect(0, 0, w - 64, 4000), Qt::TextWordWrap, t).height();
+    const QRect box(x, m_y, w, qMax(44, th + 20));
+    if (m_p) {
+        const QRect r = box.translated(0, m_off);
+        const bool on = has && page >= 0 && hot(r);
+        m_p->setPen(Qt::NoPen);
+        m_p->setBrush(on ? kSoft : kCard);
+        m_p->drawRoundedRect(r, 20, 20);
+        m_p->setBrush(has ? kAccent : kSoft);
+        m_p->drawEllipse(QRect(r.left() + 8, r.center().y() - 14, 29, 29));
+        glyph(QRect(x + 8, m_y + box.height() / 2 - 15, 29, 29), has ? QStringLiteral("notifications") : QStringLiteral("check"), 18, has ? QColor("#fffcf5") : kAccent, has);
+        if (has && page >= 0) glyph(QRect(x + w - 24, m_y + box.height() / 2 - 11, 22, 22), QStringLiteral("chevron_right"), 20, kMuted);
+        m_p->setFont(fnt(px));
+        m_p->setPen(kInk);
+        m_p->drawText(QRect(r.left() + 42, r.top(), w - 64, r.height()), Qt::AlignVCenter | Qt::TextWordWrap, t);
+    }
+    if (has && page >= 0) tap(box, [this, page] { go(fromAppPage(page)); });
+    m_y += box.height() + 8;
+}
+
+void PetDash::blockAccount(int x, int w) {
     const QVariantList accounts = b->accounts();
+    if (accounts.isEmpty()) {
+        button(QRect(x, m_y, w, 40), QStringLiteral("還沒有帳號，新增一個"), [this] { go(Page::AddAccount); }, true);
+        m_y += 48;
+        return;
+    }
     int sel = b->selected(), expired = 0;
     for (const QVariant &a : accounts) if (a.toMap().value("cookie").toString() == "expired") ++expired;
-    label(QStringLiteral("帳號"), accounts.isEmpty() ? QString()
-              : QStringLiteral("共 %1 個%2").arg(accounts.size()).arg(expired ? QStringLiteral("，%1 個過期").arg(expired) : QString()),
-          expired ? kBad : kMuted);
-    if (accounts.isEmpty()) {
-        m_y += text(QStringLiteral("還沒有帳號。"), kPad, kInner, 13, kInk) + 6;
-        button(QRect(kPad, m_y, 96, 26), QStringLiteral("新增帳號"), [this] { go(Page::AddAccount); }, true);
-        m_y += 26;
-    } else {
-        if (sel < 0 || sel >= accounts.size()) sel = 0;
-        const QVariantMap a = accounts.at(sel).toMap();
-        const QString st = a.value("cookie").toString();
-        const QColor sc = st == "valid" ? kOk : st == "expired" ? kBad : kMuted;
-        const QString cp = st == "valid" ? QStringLiteral("登入有效") : st == "expired" ? QStringLiteral("已過期") : QStringLiteral("未檢查");
-        const int n = accounts.size();
-        button(QRect(kPad, m_y, 26, 26), QStringLiteral("‹"), [this, sel, n] { b->select((sel + n - 1) % n); });
-        button(QRect(kPad + kInner - 26, m_y, 26, 26), QStringLiteral("›"), [this, sel, n] { b->select((sel + 1) % n); });
-        const int nameW = kInner - 64;
-        const QString nm = QFontMetrics(fnt(14, true)).elidedText(a.value("name").toString(), Qt::ElideRight, nameW - 76);
-        if (m_p) { m_p->setFont(fnt(14, true)); m_p->setPen(kInk); m_p->drawText(QRect(kPad + 32, m_y + m_off, nameW, 26), Qt::AlignVCenter, nm); }
-        chip(kPad + 32 + QFontMetrics(fnt(14, true)).horizontalAdvance(nm) + 8, m_y + 5, cp, sc);
-        tap(QRect(kPad + 32, m_y, nameW, 26), [this] { go(Page::Accounts); });
-        m_y += 32;
-        if (st != "valid") {
-            button(QRect(kPad, m_y, kInner, 26), QStringLiteral("重新登入這個帳號（背景）"), [this] { b->loginSelected(QStringLiteral("headless")); });
-            m_y += 28;
-        }
+    if (sel < 0 || sel >= accounts.size()) sel = 0;
+    const int n = accounts.size();
+    const QVariantMap a = accounts.at(sel).toMap();
+    const QString st = a.value("cookie").toString(), name = a.value("name").toString();
+    const QColor sc = st == "valid" ? kOk : st == "expired" ? kBad : kMuted;
+    const QString cp = st == "valid" ? QStringLiteral("登入有效") : st == "expired" ? QStringLiteral("已過期") : QStringLiteral("未檢查");
+    const bool login = st != "valid", tight = login && m_bodyStyle;      // tight：登入鈕放在同一行
+    const QRect box(x, m_y, w, login && !tight ? 96 : 58);
+    if (m_p) {
+        const QRect r = box.translated(0, m_off);
+        m_p->setPen(Qt::NoPen);
+        m_p->setBrush(kCard);
+        m_p->drawRoundedRect(r, 22, 22);
+        const QRect face(r.left() + 10, r.top() + 10, 38, 38);
+        PetPaint::pearl(*m_p, face, 19, kAccent.lighter(125), kAccent);
+        m_p->setFont(fnt(17, true));
+        m_p->setPen(QColor("#fffcf5"));
+        m_p->drawText(face, Qt::AlignCenter, name.left(1).toUpper());
+        const QString nm = QFontMetrics(fnt(15, true)).elidedText(name, Qt::ElideRight, w - (tight ? 198 : 204));
+        m_p->setFont(fnt(15, true));
+        m_p->setPen(kInk);
+        m_p->drawText(QRect(r.left() + 58, r.top() + 9, w - 140, 21), Qt::AlignVCenter, nm);
+        if (!tight) chip(x + 58 + QFontMetrics(fnt(15, true)).horizontalAdvance(nm) + 8, m_y + 11, cp, sc);
+        m_p->setFont(fnt(tight ? 11 : 12));
+        m_p->setPen(expired ? kBad : kMuted);
+        m_p->drawText(QRect(r.left() + 58, r.top() + 30, w - (tight ? 194 : 140), 18), Qt::AlignVCenter,
+                      (tight ? QStringLiteral("%1 個帳號").arg(n) : QStringLiteral("共 %1 個帳號").arg(n)) + (expired ? QStringLiteral("，%1 個過期").arg(expired) : tight ? QStringLiteral("，") + cp : QString()));
     }
+    tap(box, [this] { go(Page::Accounts); });
+    if (n > 1) {
+        iconButton(QRect(x + w - 74, m_y + 14, 30, 30), QStringLiteral("chevron_left"), [this, sel, n] { b->select((sel + n - 1) % n); });
+        iconButton(QRect(x + w - 40, m_y + 14, 30, 30), QStringLiteral("chevron_right"), [this, sel, n] { b->select((sel + 1) % n); });
+    }
+    if (tight) button(QRect(x + w - (n > 1 ? 136 : 66), m_y + 14, 56, 30), b->loginBusy() ? QStringLiteral("登入中") : QStringLiteral("登入"),
+                      [this] { if (!b->loginBusy()) b->loginSelected(QStringLiteral("headless")); }, true);
+    else if (login) button(QRect(x + 10, m_y + 58, w - 20, 30), b->loginBusy() ? QStringLiteral("登入中…") : QStringLiteral("在背景重新登入"),
+                      [this] { if (!b->loginBusy()) b->loginSelected(QStringLiteral("headless")); }, true);
+    m_y += box.height() + 8;
+}
 
-    // 進行中的工作
-    QVariantList active;
-    for (const QVariant &v : b->sessions()) if (v.toMap().value("status").toString() == "active") active << v;
-    rule();
-    label(QStringLiteral("進行中的工作"));
-    if (active.isEmpty()) m_y += text(QStringLiteral("目前沒有。"), kPad, kInner, 13, kMuted);
-    for (int i = 0; i < active.size() && i < 3; ++i) {
-        const QVariantMap s = active.at(i).toMap();
+void PetDash::blockWork(int x, int w) {                         // 有工作在跑才出現
+    const QDateTime now = QDateTime::currentDateTime();
+    int shown = 0, all = 0;
+    for (const QVariant &v : b->sessions()) {
+        const QVariantMap s = v.toMap();
+        if (s.value("status").toString() != "active" || ++all > 3) continue;
+        ++shown;
+        const QRect box(x, m_y, w, 42);
+        if (m_p) { m_p->setPen(Qt::NoPen); m_p->setBrush(kCard); m_p->drawRoundedRect(box.translated(0, m_off), 20, 20); }
+        tap(box, [this] { go(Page::Work); });
+        glyph(QRect(x + 10, m_y + 9, 24, 24), QStringLiteral("terminal"), 20, kAccent);
         const QDateTime st = QDateTime::fromString(s.value("startedAt").toString(), Qt::ISODate);
-        const QString since = st.isValid() ? QStringLiteral(" · %1 分").arg(st.secsTo(now) / 60) : QString();
-        line(QStringLiteral("● ") + s.value("label").toString() + since, kPad, kInner - 58, 13, kInk);
-        button(QRect(kPad + kInner - 50, m_y - 2, 50, 24), QStringLiteral("停止"), [this, id = s.value("id")] { b->stopSession(id); });
-        m_y += 28;
+        m_y += 5;
+        line(s.value("label").toString(), x + 44, w - 116, 13, kInk, true);
+        m_y += 16;
+        line(st.isValid() ? QStringLiteral("已經跑了 %1 分").arg(st.secsTo(now) / 60) : QStringLiteral("進行中"), x + 44, w - 116, 11, kMuted);
+        m_y -= 21;
+        button(QRect(x + w - 64, m_y + 7, 54, 28), QStringLiteral("停止"), [this, id = s.value("id")] { b->stopSession(id); }, false, kBad);
+        m_y += 48;
     }
-    if (active.size() > 3) { m_y += 2; m_y += text(QStringLiteral("還有 %1 個，到「工作紀錄」看。").arg(active.size() - 3), kPad, kInner, 12, kMuted); }
+    if (all > shown) { m_y += text(QStringLiteral("還有 %1 個工作，到「紀錄」看").arg(all - shown), x + 10, w - 20, 12, kMuted) + 6; }
+}
 
-    // 專注鐘
-    rule();
-    label(QStringLiteral("專注鐘"));
+void PetDash::blockFocus(int x, int w) {
+    const QRect box(x, m_y, w, 48);
+    if (m_p) { m_p->setPen(Qt::NoPen); m_p->setBrush(kCard); m_p->drawRoundedRect(box.translated(0, m_off), 22, 22); }
+    glyph(QRect(x + 11, m_y + 12, 24, 24), QStringLiteral("timer"), 21, kAccent);
+    const int yy = m_y;
     if (m_pet->m_focusUntil.isValid()) {
-        const int sec = int(qMax<qint64>(0, now.secsTo(m_pet->m_focusUntil)));
-        text(QStringLiteral("%1:%2").arg(sec / 60, 2, 10, QChar('0')).arg(sec % 60, 2, 10, QChar('0')), kPad, 120, 20, kAccent, true);
-        button(QRect(kPad + kInner - 70, m_y, 70, 28), QStringLiteral("停止"), [this] { m_pet->startFocus(0); });
-        m_y += 32;
+        const int sec = int(qMax<qint64>(0, QDateTime::currentDateTime().secsTo(m_pet->m_focusUntil)));
+        m_y += 10;
+        text(QStringLiteral("%1:%2").arg(sec / 60, 2, 10, QChar('0')).arg(sec % 60, 2, 10, QChar('0')), x + 44, 120, 22, kAccent, true);
+        m_y = yy;
+        button(QRect(x + w - 74, m_y + 9, 64, 30), QStringLiteral("停止"), [this] { m_pet->startFocus(0); });
     } else {
-        const int bw = (kInner - 16) / 3;
+        m_y += 14;
+        text(QStringLiteral("專注鐘"), x + 42, 70, 13, kInk, true);
+        m_y = yy;
+        const int bw = (w - 116) / 3;
         int i = 0;
         for (int m : { 15, 25, 50 })
-            button(QRect(kPad + i++ * (bw + 8), m_y, bw, 28), QStringLiteral("%1 分鐘").arg(m), [this, m] { m_pet->startFocus(m); });
-        m_y += 30;
+            button(QRect(x + 104 + i++ * (bw + 2), m_y + 9, bw - 2, 30), QStringLiteral("%1 分").arg(m), [this, m] { m_pet->startFocus(m); });
     }
+    m_y += 56;
+}
 
-    // 功能入口
-    rule();
-    const struct { const char *name; Page page; } grid[] = {
-        { "報表", Page::Reports }, { "帳號", Page::Accounts }, { "課程", Page::Courses }, { "紀錄", Page::Work },
-        { "指令", Page::Quick }, { "終端機", Page::Terminal }, { "設定", Page::Settings }, { "說明", Page::Help } };
-    const int bw = (kInner - 18) / 4;
-    for (int i = 0; i < 8; ++i) {
-        const Page pg = grid[i].page;
-        button(QRect(kPad + (i % 4) * (bw + 6), m_y + (i / 4) * 34, bw, 28), QString::fromUtf8(grid[i].name), [this, pg] { go(pg); });
+void PetDash::blockNav(int x, int w, int cols) {
+    const bool muted = m_pet->m_muteUntil > QDateTime::currentDateTime();
+    struct Nav { QString name, icon; std::function<void()> fn; bool on; };
+    auto page = [this](const char *n, const char *ic, Page pg) { return Nav{ QString::fromUtf8(n), QString::fromLatin1(ic), [this, pg] { go(pg); }, false }; };
+    QVector<Nav> items = { page("報表", "monitoring", Page::Reports), page("帳號", "group", Page::Accounts), page("課程", "school", Page::Courses),
+        page("紀錄", "history", Page::Work), page("指令", "search", Page::Quick), page("終端機", "terminal", Page::Terminal),
+        page("遊戲", "sports_basketball", Page::Games), page("設定", "settings", Page::Settings), page("說明", "help", Page::Help),
+        { QStringLiteral("勿擾"), QStringLiteral("do_not_disturb_on"), [this, muted] { m_pet->m_muteUntil = muted ? QDateTime() : QDateTime::currentDateTime().addSecs(3600); }, muted } };
+    if (m_bodyStyle) items.insert(7, { QStringLiteral("專注"), QStringLiteral("timer"), [this] { m_focusOpen = !m_focusOpen; }, m_focusOpen || m_pet->m_focusUntil.isValid() });
+    if (cols > 10 || m_bodyStyle) items.append({ QStringLiteral("開啟程式"), QStringLiteral("open_in_new"), [this] { openApp(); }, false });
+    const int gap = 6, tw = (w - gap * (cols - 1)) / cols, th = 56;
+    for (int i = 0; i < items.size(); ++i) {
+        const Nav &it = items.at(i);
+        const QRect r(x + (i % cols) * (tw + gap), m_y + (i / cols) * (th + gap), tw, th);
+        if (m_p) {
+            const QRect rr = r.translated(0, m_off);
+            const bool on = hot(rr);
+            if (it.on) PetPaint::pearl(*m_p, rr, 19, kAccent.lighter(122), kAccent);
+            else PetPaint::pearl(*m_p, rr, 19, on ? kSoft : kCard, on ? kTrack : kSoft);
+            glyph(QRect(r.left(), r.top() + 7, tw, 26), it.icon, 23, it.on ? QColor("#fffcf5") : kAccent, on || it.on);
+            m_p->setFont(fnt(11, true));
+            m_p->setPen(it.on ? QColor("#fffcf5") : kInk);
+            m_p->drawText(QRect(rr.left(), rr.top() + 34, tw, 16), Qt::AlignCenter, it.name);
+        }
+        tap(r, it.fn);
     }
-    m_y += 70;
-    button(QRect(kPad, m_y, kInner, 28), QStringLiteral("小遊戲　投籃・足球・羽球・多人連線"), [this] { go(Page::Games); });
-    m_y += 36;
-    const bool muted = m_pet->m_muteUntil > now;
-    const int hw = (kInner - 8) / 2;
-    button(QRect(kPad, m_y, hw, 30), muted ? QStringLiteral("解除勿擾") : QStringLiteral("勿擾 1 小時"), [this, muted] {
-        m_pet->m_muteUntil = muted ? QDateTime() : QDateTime::currentDateTime().addSecs(3600);
+    m_y += (items.size() + cols - 1) / cols * (th + gap) + 4;
+}
+
+// 迷你：一顆裝了水的水滴、時數，和五個圖示
+void PetDash::homeMini() {
+    m_tankArgs = QRect();
+    const Hours t = hoursOf(b, m_pet->setting("reportThreshold", 720).toInt());
+    const QRect drop(kPad, m_y + 2, 68, 68);
+    water(drop, 34, t.level, [&](const QColor &c) {
+        m_p->setPen(c);
+        m_p->setFont(fnt(17, true));
+        m_p->drawText(drop.translated(0, m_off), Qt::AlignCenter, t.percent.isEmpty() ? QStringLiteral("–") : t.percent);
     });
-    button(QRect(kPad + hw + 8, m_y, hw, 30), QStringLiteral("開啟應用程式"), [this] { openApp(); }, true);
-    m_y += 38;
+    const int x = kPad + 80, w = kInner - 80;
+    const int y0 = m_y;
+    m_y += 4;
+    text(QStringLiteral("%1 時 %2 分 %3 秒").arg(t.sec / 3600).arg(t.sec / 60 % 60, 2, 10, QChar('0')).arg(t.sec % 60, 2, 10, QChar('0')), x, w, 19, kInk, true);
+    m_y += 27;
+    const QString say = m_hasNote ? m_note : t.tip;
+    if (m_p) {
+        m_p->setFont(fnt(12));
+        m_p->setPen(m_hasNote ? kAccent : kMuted);
+        m_p->drawText(QRect(x, m_y + m_off, w, 36), Qt::AlignTop | Qt::TextWordWrap, say);
+    }
+    m_y = y0;
+    tap(QRect(kPad, m_y, kInner, 72), [this, note = m_hasNote && m_notePage >= 0, page = m_notePage] { go(note ? fromAppPage(page) : Page::Reports); });
+    m_y += 82;
+    const int bw = (kInner - 4 * 6) / 5;
+    const struct { const char *icon; Page page; } nav[] = { { "monitoring", Page::Reports }, { "group", Page::Accounts }, { "school", Page::Courses }, { "terminal", Page::Terminal } };
+    for (int i = 0; i < 4; ++i) iconButton(QRect(kPad + i * (bw + 6), m_y, bw, 36), QString::fromLatin1(nav[i].icon), [this, pg = nav[i].page] { go(pg); });
+    iconButton(QRect(kPad + 4 * (bw + 6), m_y, bw, 36), QStringLiteral("open_in_full"), [this] { m_full = true; go(Page::Home); }, true);
+    m_y += 40;
 }
 
 // ───────────────────────── 報表 ─────────────────────────
@@ -934,8 +1467,8 @@ void PetDash::pageReports() {
     if (!accounts.isEmpty()) {
         if (sel < 0 || sel >= accounts.size()) sel = 0;
         const int n = accounts.size();
-        button(QRect(kPad, m_y, 26, 26), QStringLiteral("‹"), [this, sel, n] { b->select((sel + n - 1) % n); });
-        button(QRect(kPad + kInner - 26, m_y, 26, 26), QStringLiteral("›"), [this, sel, n] { b->select((sel + 1) % n); });
+        iconButton(QRect(kPad, m_y, 28, 28), QStringLiteral("chevron_left"), [this, sel, n] { b->select((sel + n - 1) % n); });
+        iconButton(QRect(kPad + kInner - 28, m_y, 28, 28), QStringLiteral("chevron_right"), [this, sel, n] { b->select((sel + 1) % n); });
         if (m_p) {
             m_p->setFont(fnt(14, true)); m_p->setPen(kInk);
             m_p->drawText(QRect(kPad + 32, m_y + m_off, kInner - 64, 26), Qt::AlignCenter,
@@ -963,14 +1496,16 @@ void PetDash::pageReports() {
         const double plat = r.value("platform").toDouble(), vid = r.value("video").toDouble();
         const bool ok = threshold > 0 && plat >= threshold;
         const QString month = r.value("month").toString();
-        text(month + (month == thisMonth ? QStringLiteral("（本月）") : QString()), kPad, kInner, 13, kInk, true);
+        text(month, kPad, kInner, 13, kInk, true);
+        if (threshold > 0) chip(kPad + QFontMetrics(fnt(13, true)).horizontalAdvance(month) + 8, m_y, ok ? QStringLiteral("達標") : month == thisMonth ? QStringLiteral("進行中") : QStringLiteral("未達標"),
+                                ok ? kOk : month == thisMonth ? kMuted : kBad);
         text(r.value("platformText").toString().isEmpty() ? hmsText(plat) : r.value("platformText").toString(), kPad, kInner, 13, kInk, true, Qt::AlignRight);
         m_y += 21;
         bar(QRect(kPad, m_y, kInner, 8), plat / maxv, ok ? kOk : kAccent, threshold > 0 ? threshold / maxv : -1, vid / maxv);
         m_y += 15;
-        text(QStringLiteral("影片 %1 · 練習 %2").arg(r.value("videoText").toString().isEmpty() ? hmsText(vid) : r.value("videoText").toString(), r.value("practiceText").toString().isEmpty() ? hmsText(r.value("practice").toDouble()) : r.value("practiceText").toString()), kPad, kInner - 60, 11, kMuted);
-        text(threshold <= 0 ? QString() : ok ? QStringLiteral("達標") : (month == thisMonth ? QStringLiteral("進行中") : QStringLiteral("未達標")), kPad, kInner, 11,
-             ok ? kOk : (month == thisMonth ? kMuted : kBad), true, Qt::AlignRight);
+        const auto part = [&](const char *key, const char *raw) { const QString t = r.value(QString::fromLatin1(key)).toString(); return t.isEmpty() ? hmsText(r.value(QString::fromLatin1(raw)).toDouble()) : t; };
+        line(QStringLiteral("影片 ") + part("videoText", "video"), kPad, kInner / 2, 11, kMuted);
+        line(QStringLiteral("練習 ") + part("practiceText", "practice"), kPad + kInner / 2, kInner / 2, 11, kMuted, false, Qt::AlignRight);
         m_y += 24;
     }
     if (!rows.isEmpty()) {
@@ -1004,7 +1539,7 @@ void PetDash::pageAccounts() {
         if (m_p) {
             m_p->setPen(Qt::NoPen);
             m_p->setBrush(i == sel ? kCardSel : kCard);
-            m_p->drawRoundedRect(QRect(kPad - 4, m_y + m_off, kInner + 8, 78), 12, 12);
+            m_p->drawRoundedRect(QRect(kPad - 4, m_y + m_off, kInner + 8, 78), 20, 20);
             m_p->setBrush(kAccent);
             m_p->drawEllipse(QRect(kPad + 2, m_y + m_off + 8, 28, 28));
             m_p->setFont(fnt(14, true));
@@ -1072,10 +1607,11 @@ void PetDash::pageCourses() {
         const bool open = m_open.contains(cat);
         QVariantList urls;
         for (int i : idx) urls << courses.at(i).toMap().value("url");
-        if (m_p) { m_p->setPen(Qt::NoPen); m_p->setBrush(kCard); m_p->drawRoundedRect(QRect(kPad - 4, m_y + m_off, kInner + 8, 52), 12, 12); }
+        if (m_p) { m_p->setPen(Qt::NoPen); m_p->setBrush(kCard); m_p->drawRoundedRect(QRect(kPad - 4, m_y + m_off, kInner + 8, 52), 20, 20); }
         const int sy = m_y;
         m_y += 6;
-        line((open ? QStringLiteral("▾ ") : QStringLiteral("▸ ")) + cat + QStringLiteral("　%1 個").arg(idx.size()), kPad + 2, kInner, 13, kInk, true);
+        glyph(QRect(kPad, m_y - 1, 20, 20), open ? QStringLiteral("expand_more") : QStringLiteral("chevron_right"), 18, kAccent);
+        line(cat + QStringLiteral("　%1 個").arg(idx.size()), kPad + 22, kInner - 26, 13, kInk, true);
         tap(QRect(kPad - 4, sy, kInner + 8, 26), [this, cat, open] { if (open) m_open.remove(cat); else m_open.insert(cat); });
         m_y = sy + 25;
         button(QRect(kPad + 2, m_y, 110, 22), QStringLiteral("背景開啟全部"), [this, urls, cat] { b->openCourses(urls, QStringLiteral("headless"), QStringLiteral("分類「%1」").arg(cat)); });
@@ -1089,7 +1625,7 @@ void PetDash::pageCourses() {
             line(c.value("alias").toString() == cat ? url : c.value("alias").toString() + "　" + url, kPad + 8, kInner - 96, 12, kInk);
             const int opens = c.value("opens").toInt();
             m_y += 17;
-            line(opens ? QStringLiteral("開過 %1 次 · %2").arg(opens).arg(c.value("opened").toString()) : QStringLiteral("尚未開啟"), kPad + 8, kInner - 96, 11, kMuted);
+            line(opens ? QStringLiteral("開過 %1 次　%2").arg(opens).arg(c.value("opened").toString()) : QStringLiteral("尚未開啟"), kPad + 8, kInner - 96, 11, kMuted);
             m_y -= 17;
             const QString key = QStringLiteral("rm-c-%1").arg(i);
             button(QRect(kPad + kInner - 84, m_y + 2, 38, 24), QStringLiteral("開"), [this, url] { b->openCourses(QVariantList{ url }, QStringLiteral("headless"), QString()); });
@@ -1124,11 +1660,11 @@ void PetDash::pageWork() {
         line(QStringLiteral("● ") + s.value("label").toString(), kPad, kInner - 58, 13, kInk, true);
         button(QRect(kPad + kInner - 50, m_y - 2, 50, 24), QStringLiteral("停止"), [this, id = s.value("id")] { b->stopSession(id); });
         m_y += 18;
-        line(QStringLiteral("%1 · 已 %2 分 · %3 筆事件").arg(s.value("mode").toString() == "headed" ? "有頭" : "背景").arg(st.isValid() ? st.secsTo(now) / 60 : 0).arg(s.value("events_n").toInt()), kPad + 12, kInner - 20, 11, kMuted);
+        line(QStringLiteral("%1　已 %2 分　%3 筆事件").arg(s.value("mode").toString() == "headed" ? "有頭" : "背景").arg(st.isValid() ? st.secsTo(now) / 60 : 0).arg(s.value("events_n").toInt()), kPad + 12, kInner - 20, 11, kMuted);
         m_y += 18;
     }
     rule();
-    label(QStringLiteral("歷史紀錄"), QStringLiteral("共 %1 筆 · %2").arg(past.size()).arg(b->networkSize()));
+    label(QStringLiteral("歷史紀錄"), QStringLiteral("共 %1 筆　%2").arg(past.size()).arg(b->networkSize()));
     if (past.isEmpty()) m_y += text(b->settings().value("networkMode", "keep").toString() != "disabled" ? QStringLiteral("還沒有紀錄。") : QStringLiteral("網路紀錄已關閉（到設定打開）。"), kPad, kInner, 13, kMuted);
     for (int i = 0; i < past.size() && i < 40; ++i) {
         const QVariantMap s = past.at(i).toMap();
@@ -1137,12 +1673,12 @@ void PetDash::pageWork() {
         line(s.value("label").toString(), kPad, kInner - 70, 13, kInk, true);
         chip(kPad + kInner - 56, m_y + 1, statusText(st), sc);
         m_y += 18;
-        line(QStringLiteral("%1 · %2 筆 · %3").arg(s.value("time").toString()).arg(s.value("events_n").toInt()).arg(s.value("size").toString()), kPad, kInner - 120, 11, kMuted);
+        line(QStringLiteral("%1　%2 筆　%3").arg(s.value("time").toString()).arg(s.value("events_n").toInt()).arg(s.value("size").toString()), kPad, kInner - 120, 11, kMuted);
         const QString key = QStringLiteral("rm-s-%1").arg(s.value("id").toString());
-        button(QRect(kPad + kInner - 112, m_y - 3, 54, 22), QStringLiteral("匯出"), [this, id = s.value("id")] { b->exportSession(id); });
-        button(QRect(kPad + kInner - 54, m_y - 3, 54, 22), m_confirmKey == key ? QStringLiteral("確定？") : QStringLiteral("刪除"),
+        button(QRect(kPad + kInner - 112, m_y + 2, 54, 22), QStringLiteral("匯出"), [this, id = s.value("id")] { b->exportSession(id); });
+        button(QRect(kPad + kInner - 54, m_y + 2, 54, 22), m_confirmKey == key ? QStringLiteral("確定？") : QStringLiteral("刪除"),
                [this, id = s.value("id"), key] { if (confirm(key)) b->deleteSession(id); }, false, kBad);
-        m_y += 26;
+        m_y += 32;
     }
     if (past.size() > 40) m_y += text(QStringLiteral("只顯示最近 40 筆。"), kPad, kInner, 11, kMuted);
     if (!past.isEmpty()) {
@@ -1165,7 +1701,7 @@ void PetDash::pageQuick() {
         items.append({ title, sub, std::move(fn) });
     };
     const struct { const char *n; Page p; } pages[] = { { "報表", Page::Reports }, { "帳號", Page::Accounts }, { "課程", Page::Courses },
-        { "工作紀錄", Page::Work }, { "迷你終端機", Page::Terminal }, { "設定", Page::Settings }, { "說明", Page::Help }, { "新增帳號", Page::AddAccount }, { "小遊戲", Page::Games } };
+        { "工作紀錄", Page::Work }, { "迷你終端機", Page::Terminal }, { "設定", Page::Settings }, { "說明", Page::Help }, { "新增帳號", Page::AddAccount }, { "小遊戲", Page::Games }, { "編輯寵物", Page::Pet } };
     for (const auto &pg : pages) { const Page page = pg.p; add(QString::fromUtf8(pg.n), QStringLiteral("袖珍頁面"), [this, page] { go(page); }); }
     add(QStringLiteral("更新報表"), QStringLiteral("動作"), [this] { b->refreshReports(); });
     for (const char *f : { "txt", "csv", "json" }) add(QStringLiteral("匯出報表 %1").arg(QString::fromLatin1(f).toUpper()), QStringLiteral("動作"), [this, fmt = QString::fromLatin1(f)] { b->exportReport(fmt); });
@@ -1190,7 +1726,7 @@ void PetDash::pageQuick() {
     const int shown = qMin(30, int(items.size()));
     for (int i = 0; i < shown; ++i) {
         const Item &it = items.at(i);
-        if (m_p && i == 0 && !q.isEmpty()) { m_p->setPen(Qt::NoPen); m_p->setBrush(kSoft); m_p->drawRoundedRect(QRect(kPad - 4, m_y + m_off, kInner + 8, 38), 10, 10); }
+        if (m_p && i == 0 && !q.isEmpty()) { m_p->setPen(Qt::NoPen); m_p->setBrush(kSoft); m_p->drawRoundedRect(QRect(kPad - 4, m_y + m_off, kInner + 8, 38), 16, 16); }
         line(it.title, kPad + 4, kInner - 8, 13, kInk, true);
         m_y += 17;
         line(it.sub, kPad + 4, kInner - 8, 11, kMuted);
@@ -1266,7 +1802,7 @@ void PetDash::pageTerminal() {
     if (m_p) {
         m_p->setPen(Qt::NoPen);
         m_p->setBrush(QColor("#2f2a22"));
-        m_p->drawRoundedRect(QRect(kPad, m_y + m_off, kInner, h), 10, 10);
+        m_p->drawRoundedRect(QRect(kPad, m_y + m_off, kInner, h), 18, 18);
         m_p->setFont(mono);
         m_p->setPen(m_termOut.isEmpty() ? QColor("#b8a98c") : QColor("#f3e9d6"));
         m_p->drawText(QRect(kPad + 8, m_y + m_off + 8, kInner - 16, h - 16), Qt::TextWrapAnywhere, out);
@@ -1287,63 +1823,151 @@ void PetDash::pageTerminal() {
 // ───────────────────────── 設定 ─────────────────────────
 void PetDash::pageSettings() {
     const QVariantMap set = b->settings();
-    updateBlock(true);
-    label(QStringLiteral("一般"));
-    toggleRow(QStringLiteral("深色模式"), b->property("dark").toBool(), [this] {
-        b->setScheme(b->property("seed"), b->property("variant"), !b->property("dark").toBool(), b->property("contrast"));
-    });
-    const int th = m_pet->setting("reportThreshold", 720).toInt();
-    stepRow(QStringLiteral("每月時數門檻"), hm(th), [this, th] { b->updateSetting("reportThreshold", qMax(60, th - 60)); },
-            [this, th] { b->updateSetting("reportThreshold", th + 60); });
-    segRow(QStringLiteral("預設登入方式"), { QStringLiteral("背景"), QStringLiteral("有頭") }, set.value("defaultLoginMode", "headless").toString() == "headed" ? 1 : 0,
-           [this](int i) { b->updateSetting("defaultLoginMode", i ? "headed" : "headless"); });
+    updateBlock(false);                                         // 有新版本才會出現在最上面
+
+    label(QStringLiteral("寵物"));
+    card("pets", QStringLiteral("編輯寵物"), QStringLiteral("名字、品種、毛色，還有點牠會怎樣"), "chevron_right", [this] { go(Page::Pet); });
+
+    m_y += 6;
+    label(QStringLiteral("學習"));
+    const int th = m_pet->setting("reportThreshold", 720).toInt(), y0 = m_y;
+    card("flag", QStringLiteral("每月目標時數"), QStringLiteral("水位滿了就是達成"), "", nullptr, false, 146);
+    const int y1 = m_y;
+    m_y = y0;
+    iconButton(QRect(kPad + kInner - 142, m_y + 8, 30, 30), QStringLiteral("remove"), [this, th] { b->updateSetting("reportThreshold", qMax(60, th - 60)); });
+    iconButton(QRect(kPad + kInner - 38, m_y + 8, 30, 30), QStringLiteral("add"), [this, th] { b->updateSetting("reportThreshold", th + 60); });
+    if (m_p) {
+        m_p->setFont(fnt(13, true));
+        m_p->setPen(kInk);
+        m_p->drawText(QRect(kPad + kInner - 112, m_y + m_off, 74, 46), Qt::AlignCenter, th % 60 ? QStringLiteral("%1.%2 小時").arg(th / 60).arg(th % 60 * 10 / 60) : QStringLiteral("%1 小時").arg(th / 60));
+    }
+    m_y = y1;
+    const bool watch = set.value("defaultLoginMode", "headless").toString() == "headed";
+    card("login", QStringLiteral("登入時打開瀏覽器給我看"), watch ? QStringLiteral("會跳出視窗，看得到登入過程") : QStringLiteral("在背景自動登入，不會跳出視窗"), watch ? "on" : "off",
+         [this, watch] { b->updateSetting("defaultLoginMode", watch ? "headless" : "headed"); }, false, 62);
     const QString nm = set.value("networkMode", "keep").toString();
-    segRow(QStringLiteral("網路紀錄"), { QStringLiteral("保留"), QStringLiteral("到期"), QStringLiteral("不記") }, nm == "disabled" ? 2 : nm == "expire" ? 1 : 0,
-           [this](int i) { b->updateSetting("networkMode", i == 2 ? "disabled" : i == 1 ? "expire" : "keep"); });
-    toggleRow(QStringLiteral("關閉視窗時收到系統匣"), set.value("closeToTray", true).toBool(), [this, set] { b->updateSetting("closeToTray", !set.value("closeToTray", true).toBool()); });
-    toggleRow(QStringLiteral("開機時自動啟動"), m_pet->autostart(), [this] { m_pet->setAutostart(!m_pet->autostart()); });
+    const int keep = qMax(1, set.value("retention", 1440).toInt());
+    pickCard("history", QStringLiteral("用過的紀錄要留多久"), QStringLiteral("networkMode"),
+             { { "keep", QStringLiteral("一直留著") }, { "expire", QStringLiteral("自動刪除") }, { "disabled", QStringLiteral("不要記錄") } },
+             { QStringLiteral("在「紀錄」裡都找得到"), QStringLiteral("超過 %1就自己刪掉").arg(keep % 1440 == 0 ? QStringLiteral("%1 天").arg(keep / 1440) : keep % 60 == 0 ? QStringLiteral("%1 小時").arg(keep / 60) : QStringLiteral("%1 分鐘").arg(keep)), QStringLiteral("之後用過什麼都不會留下來") },
+             nm == "disabled" ? 2 : nm == "expire" ? 1 : 0, [this](const QString &v) { b->updateSetting("networkMode", v); });
+
+    m_y += 6;
+    label(QStringLiteral("這個程式"));
+    const bool dark = b->property("dark").toBool(), tray = set.value("closeToTray", true).toBool(), boot = m_pet->autostart();
+    card("dark_mode", QStringLiteral("深色模式"), dark ? QStringLiteral("應用程式現在是深色") : QStringLiteral("應用程式現在是淺色"), dark ? "on" : "off",
+         [this, dark] { b->setScheme(b->property("seed"), b->property("variant"), !dark, b->property("contrast")); }, false, 62);
+    card("close", QStringLiteral("按 ✕ 之後繼續執行"), tray ? QStringLiteral("只關視窗，寵物還會在") : QStringLiteral("視窗和寵物會一起關掉"), tray ? "on" : "off",
+         [this, tray] { b->updateSetting("closeToTray", !tray); }, false, 62);
+    card("rocket_launch", QStringLiteral("開機時自動打開"), boot ? QStringLiteral("電腦一開，寵物就會出來") : QStringLiteral("要用的時候再自己打開"), boot ? "on" : "off",
+         [this, boot] { m_pet->setAutostart(!boot); }, false, 62);
+    if (AppUpdater *u = AppUpdater::instance()) {
+        const QString st = u->state(), now = QStringLiteral("目前是 v") + u->current();
+        if (st == "checking") card("refresh", QStringLiteral("檢查更新"), QStringLiteral("檢查中…"), "", nullptr);
+        else if (!u->busy() && st != "available" && st != "ready" && st != "blocked")
+            card("refresh", QStringLiteral("檢查更新"), st == "uptodate" ? now + QStringLiteral("，已經是最新版") : now, "", [u] { if (!u->busy()) u->check(true); });
+    }
+
+    m_y += 6;
+    label(QStringLiteral("檔案"));
+    card("download", QStringLiteral("匯出全部資料"), QStringLiteral("帳號、課程、紀錄和設定，存成一個檔"), "", [this] { b->exportData(); });
+    card("save", QStringLiteral("備份設定"), QStringLiteral("只存設定，不含帳號和課程"), "", [this] { b->backupSettings(); });
+    card("folder_open", QStringLiteral("打開資料夾"), QStringLiteral("看看資料都放在哪裡"), "", [this] { b->openFolder(QVariant()); });
+    card("delete_sweep", QStringLiteral("清除暫存檔"), QStringLiteral("現在 %1，不會動到帳號和紀錄").arg(b->cacheSize()), "", [this] { b->clearCache(); });
+
+    m_y += 6;
+    card("open_in_new", QStringLiteral("更多設定"), QStringLiteral("主題、字型和終端機，要到應用程式裡改"), "chevron_right", [this] { openApp(); });
+}
+
+// ───────────────────────── 寵物：名字和造型 ─────────────────────────
+void PetDash::setPet(const char *key, const QVariant &value) {
+    if (!qstrcmp(key, "petDashShow")) m_asBody = false;
+    m_pet->setSetting(key, value);
+    applyTheme(m_pet->menuLook());
+    restyleEdits();
+    applyStyle();
+    m_pet->setHeld(m_bodyStyle);
+    if (!m_bodyStyle) m_pet->setMode(DeskPet::Mode::Sit, 0);
+    for (int i = 0; i < 2; ++i) { relayout(); follow(); }
+    updateMood();
+    syncProps();
+    update();
+}
+
+void PetDash::pagePet() {
+    // 一格一隻，直接看著圖選
+    auto tiles = [this](const QList<QPair<QString, QString>> &items, const QString &current, bool isFur, const char *key) {
+        const int cols = 4, gap = 6, w = (kInner - gap * (cols - 1)) / cols, h = 66;
+        for (int i = 0; i < items.size(); ++i) {
+            const QRect r(kPad + (i % cols) * (w + gap), m_y + (i / cols) * (h + gap), w, h);
+            const bool on = items.at(i).first == current;
+            if (m_p) {
+                const QRect rr = r.translated(0, m_off);
+                m_p->setPen(on ? QPen(kAccent, 2) : QPen(Qt::NoPen));
+                m_p->setBrush(kSoft);
+                m_p->drawRoundedRect(QRectF(rr).adjusted(1, 1, -1, -1), 16, 16);
+                const QImage img = isFur ? m_pet->portrait(QStringLiteral("idle"), 0, QString(), items.at(i).first)
+                                         : m_pet->portrait(on ? m_act : QStringLiteral("idle"), 0, items.at(i).first);
+                m_p->drawImage(QRect(rr.center().x() - 24, rr.top() + 6, 50, 40), img);
+                m_p->setFont(fnt(11, on));
+                m_p->setPen(on ? kInk : kMuted);
+                m_p->drawText(QRect(rr.left(), rr.bottom() - 19, rr.width(), 16), Qt::AlignCenter, items.at(i).second);
+            }
+            tap(r, [this, key, id = items.at(i).first] { setPet(key, id); });
+        }
+        m_y += (int(items.size()) + cols - 1) / cols * (h + gap) + 4;
+    };
+    const QJsonObject all = m_pet->m_sprites.value("species").toObject();
+
+    label(QStringLiteral("名字"));
+    edit(0, QRect(kPad, m_y, kInner - 66, 32), QStringLiteral("最多 12 個字"));
+    auto save = [this] {
+        m_pet->setSetting("petName", m_in[0]->text().trimmed().left(12));
+        m_in[0]->setText(m_pet->m_name);
+        flash(QStringLiteral("名字已存成「%1」").arg(m_pet->m_name));
+    };
+    m_enter[0] = save;
+    button(QRect(kPad + kInner - 58, m_y, 58, 32), QStringLiteral("儲存"), save, true);
+    m_y += 36;
+    m_y += text(QStringLiteral("清空再儲存，就會改回原本的名字。"), kPad, kInner, 11, kMuted) + 2;
 
     rule();
-    label(QStringLiteral("寵物"));
-    toggleRow(QStringLiteral("顯示寵物"), m_pet->setting("petEnabled", true).toBool(), [this] { m_pet->setSetting("petEnabled", !m_pet->setting("petEnabled", true).toBool()); });
-    toggleRow(QStringLiteral("寵物提醒"), m_pet->setting("petReminders", true).toBool(), [this] { m_pet->setSetting("petReminders", !m_pet->setting("petReminders", true).toBool()); });
-    segRow(QStringLiteral("面板樣式"), { QStringLiteral("身體"), QStringLiteral("卡片") },
-           m_pet->setting("petDashStyle", "body").toString() == "card" ? 1 : 0,
-           [this](int i) { m_pet->setSetting("petDashStyle", i == 1 ? "card" : "body"); applyStyle(); relayout(); follow(); update(); });
-    toggleRow(QStringLiteral("展開與收起動畫"), useAnim(), [this] { m_pet->setSetting("petDashAnim", !useAnim()); });
+    label(QStringLiteral("品種"));
+    QList<QPair<QString, QString>> kinds, furs;
+    for (const auto &v : m_pet->m_sprites.value("order").toArray()) kinds.append({ v.toString(), all.value(v.toString()).toObject().value("label").toString() });
+    tiles(kinds, m_pet->m_species, false, "petSpecies");
+
+    label(QStringLiteral("毛色"));
+    if (all.value(m_pet->m_species).toObject().value("tintable").toBool()) {
+        for (const auto &v : m_pet->m_sprites.value("tints").toArray())
+            furs.append({ v.toArray().at(0).toString(), v.toArray().at(0).toString() == "auto" ? QStringLiteral("原色") : v.toArray().at(1).toString() });
+        tiles(furs, m_pet->m_color, true, "petColor");
+    } else {
+        m_y += text(QStringLiteral("%1只有原本的毛色。").arg(all.value(m_pet->m_species).toObject().value("label").toString()), kPad, kInner, 12, kMuted) + 6;
+    }
+
+    rule();
     const QString size = m_pet->setting("petSize", "medium").toString();
     segRow(QStringLiteral("大小"), { QStringLiteral("小"), QStringLiteral("中"), QStringLiteral("大") }, size == "small" ? 0 : size == "large" ? 2 : 1,
-           [this](int i) { m_pet->setSetting("petSize", i == 0 ? "small" : i == 2 ? "large" : "medium"); });
-    const QJsonObject species = m_pet->m_sprites.value("species").toObject();
-    QStringList keys;
-    for (const auto &v : m_pet->m_sprites.value("order").toArray()) keys << v.toString();
-    if (!keys.isEmpty()) {
-        const int si = qMax(0, int(keys.indexOf(m_pet->m_species)));
-        stepRow(QStringLiteral("品種"), species.value(keys.at(si)).toObject().value("label").toString(),
-                [this, keys, si] { m_pet->setSetting("petSpecies", keys.at((si + keys.size() - 1) % keys.size())); },
-                [this, keys, si] { m_pet->setSetting("petSpecies", keys.at((si + 1) % keys.size())); });
-    }
-    if (species.value(m_pet->m_species).toObject().value("tintable").toBool()) {
-        QStringList ids, names;
-        for (const auto &v : m_pet->m_sprites.value("tints").toArray()) { ids << v.toArray().at(0).toString(); names << v.toArray().at(1).toString(); }
-        if (!ids.isEmpty()) {
-            const int ci = qMax(0, int(ids.indexOf(m_pet->m_color)));
-            stepRow(QStringLiteral("毛色"), names.at(ci),
-                    [this, ids, ci] { m_pet->setSetting("petColor", ids.at((ci + ids.size() - 1) % ids.size())); },
-                    [this, ids, ci] { m_pet->setSetting("petColor", ids.at((ci + 1) % ids.size())); });
-        }
-    }
-
-    rule();
-    label(QStringLiteral("資料"), QStringLiteral("快取 %1").arg(b->cacheSize()));
-    const int bw = (kInner - 6) / 2;
-    button(QRect(kPad, m_y, bw, 28), QStringLiteral("清除快取"), [this] { b->clearCache(); });
-    button(QRect(kPad + bw + 6, m_y, bw, 28), QStringLiteral("開啟資料夾"), [this] { b->openFolder(QVariant()); });
-    m_y += 34;
-    button(QRect(kPad, m_y, bw, 28), QStringLiteral("匯出全部資料"), [this] { b->exportData(); });
-    button(QRect(kPad + bw + 6, m_y, bw, 28), QStringLiteral("備份設定"), [this] { b->backupSettings(); });
-    m_y += 36;
-    m_y += text(QStringLiteral("外觀主題、字型等進階設定在應用程式裡。"), kPad, kInner, 11, kMuted);
+           [this](int i) { setPet("petSize", i == 0 ? "small" : i == 2 ? "large" : "medium"); });
+    auto pick = [this](const QString &title, const char *key, const char *fallback, const QList<QPair<QString, QString>> &all, const QStringList &hints) {
+        const QString now = m_pet->setting(key, QString::fromLatin1(fallback)).toString();
+        int at = 0;
+        for (int i = 0; i < all.size(); ++i) if (all.at(i).first == now) at = i;
+        pickCard("", title, QLatin1String(key), all, hints, at, [this, key](const QString &v) { setPet(key, v); });
+    };
+    pick(QStringLiteral("左鍵點牠，打開儀表板"), "petDashShow", "project", shows(),
+         { QStringLiteral("牠自己變大，內容在肚子上"), QStringLiteral("牠拿投影機，把畫面投出來"), QStringLiteral("牠拿遙控器打開一台電視"), QStringLiteral("牠把一塊木牌舉在頭上"),
+           QStringLiteral("內容浮在牠頭上的雲裡"), QStringLiteral("牠拉開一卷紙給你看"), QStringLiteral("只有一張卡片，沒有道具"), QStringLiteral("貼在螢幕最右邊，不跟著牠") });
+    const QString how = m_pet->setting("petDashShow", "project").toString();
+    if (how != "body" && how != "side")
+        pick(QStringLiteral("儀表板的形狀"), "petDashStyle", "wide", styles(), { QStringLiteral("寬寬的，分左右兩欄"), QStringLiteral("窄窄的，由上往下排"), QStringLiteral("只放時數和五個常用按鈕") });
+    pick(QStringLiteral("右鍵點牠，打開選單"), "petMenuStyle", "bubbles", PetMenu::styles(),
+         { QStringLiteral("牠自己變大，按鈕在肚子上"), QStringLiteral("圓形按鈕繞著牠排一圈"), QStringLiteral("一張卡片，按鈕排成格子"), QStringLiteral("一行一個，有圖示和文字"),
+           QStringLiteral("一排小圖示，指到會變大"), QStringLiteral("一般的 Windows 選單") });
+    toggleRow(QStringLiteral("打開和收起時播動畫"), useAnim(), [this] { setPet("petDashAnim", !useAnim()); });
+    toggleRow(QStringLiteral("讓牠提醒你"), m_pet->setting("petReminders", true).toBool(), [this] { setPet("petReminders", !m_pet->setting("petReminders", true).toBool()); });
+    toggleRow(QStringLiteral("顯示在桌面上"), m_pet->setting("petEnabled", true).toBool(), [this] { setPet("petEnabled", !m_pet->setting("petEnabled", true).toBool()); });
 }
 
 // ───────────────────────── 說明 ─────────────────────────
@@ -1407,7 +2031,7 @@ void PetDash::updateBlock(bool always) {
 void PetDash::pageGames() {
     PetGame *g = m_pet->m_game;
     label(QStringLiteral("累積積分"), QString::number(g->points()));
-    m_y += text(QStringLiteral("最佳　投籃 %1 · 足球 %2 · 羽球 %3").arg(g->best(PetGame::Sport::Basket)).arg(g->best(PetGame::Sport::Soccer)).arg(g->best(PetGame::Sport::Badminton)), kPad, kInner, 12, kMuted);
+    m_y += text(QStringLiteral("最佳　投籃 %1　足球 %2　羽球 %3").arg(g->best(PetGame::Sport::Basket)).arg(g->best(PetGame::Sport::Soccer)).arg(g->best(PetGame::Sport::Badminton)), kPad, kInner, 12, kMuted);
     m_y += 4;
     rule();
     if (g->active()) {

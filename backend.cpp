@@ -14,6 +14,7 @@
 #include <thread>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -163,8 +164,8 @@ void Backend::applyDefaults() {
     def("systemProxy", true); def("sidebarMode", "click"); def("fontSize", 14); def("terminalFontSize", 13);
     def("invertText", false); def("restoreSession", true); def("reportAutoRefresh", false); def("reportInterval", 60); def("uiScale", 100); def("startPage", 0); def("terminalDock", "bottom"); def("reportThreshold", 720); def("showThreshold", true); def("showPractice", true);
     def("showStatusBar", true); def("showNavLabels", true); def("exportFormat", "csv"); def("reportSort", "oldest"); def("reportFlash", "#ffb300"); def("kindAuto", false); def("kindAudience", "技高"); def("kindDeep", 0); def("kindNoRecordCat", "無紀錄");
-    def("lockMinutes", 10); def("autoLock", false); def("closeToTray", true); def("petEnabled", true); def("petReminders", true); def("petSize", "medium"); def("petDashStyle", "body"); def("petName", ""); def("updateCheck", true); def("gamePoints", 0); def("gameBest_basket", 0); def("gameBest_soccer", 0); def("gameBest_badminton", 0); def("petDashAnim", true); def("terminalFont", "Cascadia Mono");
-    def("settingsOrder", QVariantList{ "appearance", "terminal", "workspace", "reports", "cli", "network", "privacy" });
+    def("lockMinutes", 10); def("autoLock", false); def("closeToTray", true); def("petEnabled", true); def("petReminders", true); def("petSize", "medium"); def("petDashStyle", "wide"); def("petDashShow", "project"); def("petName", ""); def("updateCheck", true); def("gamePoints", 0); def("gameBest_basket", 0); def("gameBest_soccer", 0); def("gameBest_badminton", 0); def("petDashAnim", true); def("terminalFont", "Cascadia Mono");
+    def("settingsOrder", QVariantList{ "appearance", "terminal", "workspace", "pet", "reports", "cli", "network", "privacy" });
     if (!m_settings.contains("cliColors")) {
         QVariantMap cc{ { "title", "MAGENTA" }, { "titleText", "WHITE" }, { "header", "CYAN" }, { "current", "REVERSE" },
                         { "below", "RED_BG_WHITE" }, { "url", "DIM" }, { "sep", "DIM" } };
@@ -605,7 +606,13 @@ QVariantList Backend::sessions() const { return m_sessions; }
 QVariantList Backend::courses() const { return m_courses; }
 int Backend::selected() const { return m_selected; }
 QString Backend::networkSize() const { return m_networkSize; }
-QString Backend::cacheSize() const { return QStringLiteral("-"); }
+// 暫存檔：下載到一半或寫到一半留下來的檔案
+static QFileInfoList cacheFiles() { return QDir(dataDir()).entryInfoList({ QStringLiteral("*.tmp"), QStringLiteral("*.cache") }, QDir::Files); }
+QString Backend::cacheSize() const {
+    qint64 bytes = 0;
+    for (const QFileInfo &f : cacheFiles()) bytes += f.size();
+    return Native::humanSize(bytes);
+}
 QString Backend::defaultTerminal() const { return m_settings.value("defaultTerminal","powershell").toString(); }
 QString Backend::defaultTerminalProfile() const { return defaultTerminal(); }
 QString Backend::loginMode() const { return m_settings.value("defaultLoginMode","headless").toString(); }
@@ -635,23 +642,21 @@ QString Backend::debugSection() const { return qEnvironmentVariable("COOL_DEBUG_
 
 // 桌面程式實際使用的 cool.py 來源：路徑、版本、CLI 原始碼的最後更新時間（確認有沒有套用最新版）
 QString Backend::cliInfo() const {
-    const QString dir = cliDir();
     const QString root = projectRoot();
     QDateTime newest;
     const auto files = QDir(root).entryInfoList({ QStringLiteral("*.py") }, QDir::Files);
     for (const QFileInfo &f : files) if (!newest.isValid() || f.lastModified() > newest) newest = f.lastModified();
     const auto cmds = QDir(root + QStringLiteral("/commands")).entryInfoList({ QStringLiteral("*.py") }, QDir::Files);
     for (const QFileInfo &f : cmds) if (!newest.isValid() || f.lastModified() > newest) newest = f.lastModified();
-    QString ver;
-    QFile vf(root + QStringLiteral("/version.py"));
-    if (vf.open(QIODevice::ReadOnly)) {
-        const QString t = QString::fromUtf8(vf.readAll());
-        const int i = t.indexOf(QStringLiteral("VERSION = \""));
-        if (i >= 0) ver = t.mid(i + 11, t.indexOf(QLatin1Char('"'), i + 11) - i - 11);
-    }
-    Q_UNUSED(dir);
-    return QStringLiteral("v%1 · 更新於 %2 · %3").arg(ver.isEmpty() ? QStringLiteral("?") : ver,
+    const QString ver = cliVersion();
+    return QStringLiteral("v%1，更新於 %2，%3").arg(ver.isEmpty() ? QStringLiteral("?") : ver,
         newest.isValid() ? newest.toString(QStringLiteral("MM-dd HH:mm")) : QStringLiteral("?"), QDir::toNativeSeparators(root));
+}
+
+QString Backend::cliVersion() const {
+    QFile f(QDir(cliDir()).filePath(QStringLiteral("version.py")));
+    const QString text = f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    return QRegularExpression(QStringLiteral("VERSION\\s*=\\s*\"([^\"]+)\"")).match(text).captured(1);
 }
 
 
@@ -890,17 +895,23 @@ void Backend::exportReport(const QVariant &a0) {
     bool incVideo = m_settings.value("reportIncludeVideo", true).toBool();
     if (fmt == "json") {
         QJsonArray arr;
-        for (const auto &v : m_reports) arr.append(QJsonObject::fromVariantMap(v.toMap()));
-        f.write(QJsonDocument(arr).toJson(QJsonDocument::Indented));
-    } else if (fmt == "csv") {
-        QStringList rows; rows << "month,platform,video,practice,total,platform_text,video_text,practice_text";
         for (const auto &v : m_reports) {
             QVariantMap r = v.toMap();
-            const double platform = r.value("platform").toDouble(), video = incVideo ? r.value("video").toDouble() : 0,
-                         practice = r.value("practice").toDouble();
-            auto num = [](double x) { return QString::number(x, 'g', 10); };
-            rows << QStringList{ r.value("month").toString(), num(platform), num(video), num(practice), num(platform),
-                                 r.value("platformText").toString(), r.value("videoText").toString(), r.value("practiceText").toString() }.join(',');
+            if (!incVideo) { r.remove("video"); r.remove("videoText"); }
+            arr.append(QJsonObject::fromVariantMap(r));
+        }
+        f.write(QJsonDocument(arr).toJson(QJsonDocument::Indented));
+    } else if (fmt == "csv") {
+        QStringList rows; rows << (incVideo ? "month,platform,video,practice,total,platform_text,video_text,practice_text" : "month,platform,practice,total,platform_text,practice_text");
+        for (const auto &v : m_reports) {
+            QVariantMap r = v.toMap();
+            auto num = [&r](const char *f) { return QString::number(r.value(QLatin1String(f)).toDouble(), 'g', 10); };
+            QStringList cells{ r.value("month").toString(), num("platform") };
+            if (incVideo) cells << num("video");
+            cells << num("practice") << num("platform") << r.value("platformText").toString();
+            if (incVideo) cells << r.value("videoText").toString();
+            cells << r.value("practiceText").toString();
+            rows << cells.join(',');
         }
         f.write((rows.join("\n")+"\n").toUtf8());
     } else {
@@ -912,7 +923,8 @@ void Backend::exportReport(const QVariant &a0) {
                 const QString t = r.value(QLatin1String(f) + QStringLiteral("Text")).toString();
                 return t.isEmpty() ? QString::number(r.value(QLatin1String(f)).toInt()) + QStringLiteral(" 分") : t;
             };
-            lines << QStringLiteral("%1  平台 %2  影片 %3  練習 %4").arg(r.value("month").toString(), txt("platform"), txt("video"), txt("practice"));
+            lines << r.value("month").toString() + QStringLiteral("  平台 ") + txt("platform")
+                         + (incVideo ? QStringLiteral("  影片 ") + txt("video") : QString()) + QStringLiteral("  練習 ") + txt("practice");
         }
         if (!m_reportSource.isEmpty()) lines << "" << QStringLiteral("來源：")+m_reportSource << QStringLiteral("更新：")+m_reportUpdated;
         f.write((lines.join("\n")+"\n").toUtf8());
@@ -963,21 +975,35 @@ void Backend::openFolder(const QVariant &a0) {
 // ============ Slots：清除 ============
 // (已改為原生實作，見 backend_native.inc: clearCookies)
 void Backend::clearCache() {
-    // 清除 reports cache / 暫存
-    QStringList filters; filters << "*.tmp" << "*.cache";
-    QDir dir(dataDir());
-    for (const auto &f : dir.entryList(filters, QDir::Files)) QFile::remove(dir.filePath(f));
-    emit cacheChanged(); emit toast(QStringLiteral("已清除快取"));
+    for (const QFileInfo &f : cacheFiles()) QFile::remove(f.filePath());
+    emit cacheChanged(); emit toast(QStringLiteral("已清除暫存"));
 }
 void Backend::wipeAll() {
-    QStringList files = {"accounts.json","reports.json","network.json","settings.json","urls.txt","colors.json"};
+    for (const auto &v : m_sessions) removeSessionFiles(v.toMap().value("id").toString());   // 每筆網路紀錄的原始檔
+    // 和命令列版共用的那一份也要清，不然下次同步又全部帶回來。留空檔案而不是刪掉，命令列版才不會去撿更早以前的舊檔
+    const QDir cli(cliDir());
+    if (cli.exists("accounts.json")) Native::atomicWrite(cli.filePath("accounts.json"), "[]");
+    if (QFile::exists(m_urlsPath)) Native::atomicWrite(m_urlsPath, "");
+    QFile::remove(cli.filePath("link_kinds.json"));
+    QStringList files = {"accounts.json","credentials.json","cookie_status.json","course_usage.json","reports.json","network.json","settings.json","urls.txt","colors.json"};
     for (const auto &f : files) QFile::remove(filePath(f));
     // 只刪 cookies/avatars 內的檔案，不刪資料夾本身
     for (const auto &sub : {QString("cookies"), QString("avatars")}) {
         QDir d(filePath(sub));
         for (const auto &f : d.entryList(QDir::Files)) QFile::remove(d.filePath(f));
+        const QDir c(cli.filePath(sub));
+        for (const auto &f : c.entryList(QDir::Files)) QFile::remove(c.filePath(f));
     }
+    // 記憶體裡的設定也要回到預設，否則下一次存檔又整份寫回去；介面版本留著，畫面才不會突然換掉
+    const QVariant ui = m_settings.value("uiVersion");
+    m_settings.clear();
+    applyDefaults();
+    if (ui.isValid()) m_settings["uiVersion"] = ui;
+    m_seed = m_settings.value("seed").toString(); m_variant = m_settings.value("variant").toString();
+    m_dark = m_settings.value("dark").toBool(); m_contrast = m_settings.value("contrast").toDouble();
+    buildColors(); applyFontFamily(); writeCliColors(); pushTermConfig(); syncIdle();
     reloadAccounts(); reloadReports(); reloadSessions(); reloadCourses();
+    emit colorsChanged(); emit schemeChanged(); emit settingsChanged();
     emit accountsChanged(); emit reportsChanged(); emit sessionsChanged(); emit coursesChanged();
     emit toast(QStringLiteral("已清除全部資料"));
 }
@@ -1201,7 +1227,8 @@ void Backend::noteCourseOpen(const QString &url) {
 
 void Backend::applyFontFamily() {
     const QString f = m_settings.value("fontFamily", "system").toString();
-    QString fam = f == "segoe" ? "Segoe UI" : f == "arial" ? "Arial" : f == "consolas" ? "Consolas" : "Segoe UI Variable";
+    QString fam = f == "segoe" ? "Segoe UI" : f == "arial" ? "Arial" : f == "consolas" ? "Consolas"
+                : f == "system" && m_roundFont ? "Cool Round TC" : "Segoe UI Variable";
     QFont font = QGuiApplication::font();
     font.setFamilies(QStringList{ fam, "Segoe UI", "Microsoft JhengHei UI", "Microsoft JhengHei" });
     QGuiApplication::setFont(font);

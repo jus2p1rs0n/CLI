@@ -54,57 +54,58 @@ class Backend : public QObject
     Q_PROPERTY(int activeTerminalId READ activeTerminalId NOTIFY terminalTabsChanged)
     Q_PROPERTY(QVariantList terminalTabs READ terminalTabs NOTIFY terminalTabsChanged)
     Q_PROPERTY(int terminalCount READ terminalCount NOTIFY terminalTabsChanged)
-    Q_PROPERTY(QString terminalText READ terminalText)
-    Q_PROPERTY(QString terminalStatus READ terminalStatus)
-    Q_PROPERTY(bool terminalRunning READ terminalRunning)
-    Q_PROPERTY(QString terminalProfile READ terminalProfile)
+    Q_PROPERTY(QString terminalText READ terminalText NOTIFY terminalChanged)
+    Q_PROPERTY(QString terminalStatus READ terminalStatus NOTIFY terminalChanged)
+    Q_PROPERTY(bool terminalRunning READ terminalRunning NOTIFY terminalChanged)
+    Q_PROPERTY(QString terminalProfile READ terminalProfile NOTIFY terminalChanged)
     Q_PROPERTY(QVariantList terminalProfiles READ terminalProfiles NOTIFY terminalProfilesChanged)
-    Q_PROPERTY(QVariantList terminalHistory READ terminalHistory)
-    Q_PROPERTY(QString coolScript READ coolScript)
-    Q_PROPERTY(QString dataDir READ dataDir)
-    Q_PROPERTY(QString exportDir READ exportDir)
-    Q_PROPERTY(QString homeDir READ homeDir)
-    Q_PROPERTY(QString defaultTerminal READ defaultTerminal)
-    Q_PROPERTY(QString defaultTerminalProfile READ defaultTerminalProfile)
-    Q_PROPERTY(bool loginBusy READ loginBusy)
-    Q_PROPERTY(QString loginStatus READ loginStatus)
-    Q_PROPERTY(QString loginMode READ loginMode)
+    Q_PROPERTY(QVariantList terminalHistory READ terminalHistory NOTIFY terminalChanged)
+    Q_PROPERTY(QString coolScript READ coolScript CONSTANT)
+    Q_PROPERTY(QString dataDir READ dataDir CONSTANT)
+    Q_PROPERTY(QString exportDir READ exportDir CONSTANT)
+    Q_PROPERTY(QString homeDir READ homeDir CONSTANT)
+    Q_PROPERTY(QString defaultTerminal READ defaultTerminal NOTIFY settingsChanged)
+    Q_PROPERTY(QString defaultTerminalProfile READ defaultTerminalProfile NOTIFY settingsChanged)
+    Q_PROPERTY(bool loginBusy READ loginBusy NOTIFY loginChanged)
+    Q_PROPERTY(QString loginStatus READ loginStatus NOTIFY loginChanged)
+    Q_PROPERTY(QString loginMode READ loginMode NOTIFY settingsChanged)
     Q_PROPERTY(QVariantMap colors READ colors NOTIFY colorsChanged)
     Q_PROPERTY(QString seed READ seed NOTIFY schemeChanged)
     Q_PROPERTY(QString variant READ variant NOTIFY schemeChanged)
     Q_PROPERTY(bool dark READ dark NOTIFY schemeChanged)
     Q_PROPERTY(qreal contrast READ contrast NOTIFY schemeChanged)
-    Q_PROPERTY(QVariantList variants READ variants)
-    Q_PROPERTY(QVariantList seeds READ seeds)
-    Q_PROPERTY(QVariantList themes READ themes)
-    Q_PROPERTY(QVariantList cliStyles READ cliStyles)
-    Q_PROPERTY(QVariantList cliFields READ cliFields)
-    Q_PROPERTY(QString debugSection READ debugSection)
+    Q_PROPERTY(QVariantList variants READ variants CONSTANT)
+    Q_PROPERTY(QVariantList seeds READ seeds CONSTANT)
+    Q_PROPERTY(QVariantList themes READ themes CONSTANT)
+    Q_PROPERTY(QVariantList cliStyles READ cliStyles CONSTANT)
+    Q_PROPERTY(QVariantList cliFields READ cliFields CONSTANT)
+    Q_PROPERTY(QString debugSection READ debugSection CONSTANT)
     Q_PROPERTY(QString cliInfo READ cliInfo NOTIFY debugSectionChanged)
-    Q_PROPERTY(bool trayAvailable READ trayAvailable)
-    Q_PROPERTY(QString colorsFile READ colorsFile)
+    Q_PROPERTY(bool trayAvailable READ trayAvailable CONSTANT)
+    Q_PROPERTY(QString colorsFile READ colorsFile CONSTANT)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
-    Q_PROPERTY(QString settingsFile READ settingsFile)
-    Q_PROPERTY(QString encryptionStatus READ encryptionStatus)
+    Q_PROPERTY(QString settingsFile READ settingsFile CONSTANT)
+    Q_PROPERTY(QString encryptionStatus READ encryptionStatus CONSTANT)
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY accountsChanged)
     Q_PROPERTY(QVariantList courses READ courses NOTIFY coursesChanged)
     Q_PROPERTY(QVariantList reports READ reports NOTIFY reportsChanged)
-    Q_PROPERTY(bool reportBusy READ reportBusy)
+    Q_PROPERTY(bool reportBusy READ reportBusy NOTIFY reportBusyChanged)
     Q_PROPERTY(QVariantMap linkKinds READ linkKinds NOTIFY linkKindsChanged)
     Q_PROPERTY(bool kindBusy READ kindBusy NOTIFY linkKindsChanged)
-    Q_PROPERTY(QString reportError READ reportError)
-    Q_PROPERTY(QString reportUpdated READ reportUpdated)
-    Q_PROPERTY(QString reportSource READ reportSource)
+    Q_PROPERTY(QString reportError READ reportError NOTIFY reportStateChanged)
+    Q_PROPERTY(QString reportUpdated READ reportUpdated NOTIFY reportStateChanged)
+    Q_PROPERTY(QString reportSource READ reportSource NOTIFY reportStateChanged)
     Q_PROPERTY(QVariantList sessions READ sessions NOTIFY sessionsChanged)
-    Q_PROPERTY(QString networkSize READ networkSize)
+    Q_PROPERTY(QString networkSize READ networkSize NOTIFY sessionsChanged)
     Q_PROPERTY(int selected READ selected NOTIFY selectedChanged)
-    Q_PROPERTY(QString cacheSize READ cacheSize)
+    Q_PROPERTY(QString cacheSize READ cacheSize NOTIFY cacheChanged)
     Q_PROPERTY(QString cliDir READ cliDir CONSTANT)
 
 public:
     explicit Backend(QObject *parent = nullptr);
     ~Backend() override;
     // QML 用 activeTerminalId 取得該分頁專屬的 WebChannel
+    void useRoundFont(bool on) { m_roundFont = on; applyFontFamily(); }
     Q_INVOKABLE QObject *terminalChannel(int sid);
     int activeTerminalId() const;
     QVariantList terminalTabs() const;
@@ -137,6 +138,7 @@ public:
     QVariantList cliFields() const;
     QString debugSection() const;
     QString cliInfo() const;
+    QString cliVersion() const;      // 讀不到是空的
     bool trayAvailable() const;
     QString colorsFile() const;
     QVariantMap settings() const;
@@ -174,6 +176,9 @@ signals:
     void coolScriptChanged();
     void coursesChanged();
     void linkKindsChanged();
+    void petCalled();
+    void petMenuAsked();
+    void petPanelAsked();
     void darkChanged();
     void dataDirChanged();
     void debugSectionChanged();
@@ -289,6 +294,9 @@ public slots:
     QVariantList sessionEvents(const QVariant &a0, const QVariant &a1, const QVariant &a2);
     QString sessionRaw(const QVariant &a0, const QVariant &a1);
     void quitApp();
+    void showPetPanel() { emit petPanelAsked(); }
+    void showPetMenu() { emit petMenuAsked(); }
+    void callPet() { emit petCalled(); }      // 設定頁的「叫牠過來」
     QVariantMap cliStyle(const QVariant &a0);
     QString ansiToHtml(const QVariant &a0);
 
@@ -345,6 +353,7 @@ private:
     void applyDefaults();
     void pushTermConfig();
     void applyFontFamily();
+    bool m_roundFont = false;               // 新版介面：「系統字體」改用內附的圓體
     int cliAccountIndex(const QString &email) const;
     int cliAccountCount() const;
     QString runCli(const QStringList &args, const QString &kind, const QString &mode, const QString &label,

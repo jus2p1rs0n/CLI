@@ -7,6 +7,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QPointF>
+#include <QQuickPaintedItem>
 #include <QSet>
 #include <QTimer>
 #include <QVariant>
@@ -35,15 +36,56 @@ private:
     QTimer m_hide;
 };
 
+// 應用程式畫面裡的小寵物：跟桌面上那隻同一個物種、同一種毛色
+class PetView : public QQuickPaintedItem {
+    Q_OBJECT
+    Q_PROPERTY(QString action READ action WRITE setAction NOTIFY changed)     // idle blink walk sit sleep happy grab dizzy
+    Q_PROPERTY(int frame READ frame WRITE setFrame NOTIFY changed)
+    Q_PROPERTY(bool flip READ flip WRITE setFlip NOTIFY changed)
+    Q_PROPERTY(QString species READ species WRITE setSpecies NOTIFY changed)  // 空的＝目前這一隻
+    Q_PROPERTY(QString fur READ fur WRITE setFur NOTIFY changed)              // 空的＝目前的毛色
+    Q_PROPERTY(QVariantMap look READ look NOTIFY lookChanged)                 // 目前的 species fur name label tintable
+    Q_PROPERTY(QVariantList kinds READ kinds CONSTANT)                        // 可以選的品種 { id, label }
+    Q_PROPERTY(QVariantList furs READ furs CONSTANT)                          // 可以選的毛色 { id, label }
+public:
+    explicit PetView(QQuickItem *parent = nullptr);
+    static void init(Backend *backend, const QString &rootDir);
+    void paint(QPainter *p) override;
+    QString action() const { return m_action; }
+    int frame() const { return m_frame; }
+    bool flip() const { return m_flip; }
+    void setAction(const QString &v) { if (v != m_action) { m_action = v; emit changed(); update(); } }
+    void setFrame(int v) { if (v != m_frame) { m_frame = v; emit changed(); update(); } }
+    void setFlip(bool v) { if (v != m_flip) { m_flip = v; emit changed(); update(); } }
+    QString species() const { return m_species; }
+    QString fur() const { return m_fur; }
+    void setSpecies(const QString &v) { if (v != m_species) { m_species = v; emit changed(); update(); } }
+    void setFur(const QString &v) { if (v != m_fur) { m_fur = v; emit changed(); update(); } }
+    QVariantMap look() const;
+    QVariantList kinds() const;
+    QVariantList furs() const;
+signals:
+    void changed();
+    void lookChanged();
+private:
+    QString m_species, m_fur;
+    QString m_action = QStringLiteral("idle");
+    int m_frame = 0;
+    bool m_flip = false;
+};
+
 class PetDash;
 class PetGame;
+class PetMenu;
 
 class DeskPet : public QWidget {
     Q_OBJECT
 public:
-    struct PetBody { QImage img; QRect crop; int eyeRow = 0; };   // 去掉尾巴、補好輪廓、裁到身體範圍的精靈；crop 是它在 20x16 格子裡的位置
+    struct MenuLook { QColor bg, hover, line, ink, muted, accent, border; QString family; };
+    struct PetBody { QImage img; QRect crop; int eyeRow = 0; QColor fur, light, shade, line, foot, belly; };   // 去掉尾巴、補好輪廓、裁到身體範圍的精靈；crop 是它在 20x16 格子裡的位置
     DeskPet(Backend *backend, QObject *window, const QString &rootDir);
     ~DeskPet() override;
+    void showMenu();                        // 在寵物身上打開選單（寵物沒出來就開在滑鼠旁邊）
     void showMainWindow(int page = -1);     // 完整視窗
 
 public slots:
@@ -60,6 +102,7 @@ protected:
 
     friend class PetDash;
     friend class PetGame;
+    friend class PetMenu;
 private:
     enum class Mode { Idle, Walk, Sit, Sleep, Happy, Grab, Fall, Dizzy };
     QVariant setting(const char *key, const QVariant &fallback) const;
@@ -70,6 +113,9 @@ private:
     void chooseNext();
     QString frameKey() const;
     QRect area() const;              // 寵物目前所在螢幕的可用範圍（不含工作列）
+    struct MonthState { bool has = false; double ratio = -1; QString text; };      // 本月時數；ratio < 0 表示沒設門檻
+    MenuLook menuLook() const;       // 選單的配色與字體，跟著目前的寵物
+    MonthState monthState() const;
     void buildMenu();
     void styleMenu();
     void remind();                   // 每分鐘檢查一次要不要提醒
@@ -81,8 +127,9 @@ private:
     bool autostart() const;
     PetBody body(const QString &action, int tick) const;
     double spriteScale() const { return m_scale; }
-    QImage portrait(const QString &action, int tick) const;   // 儀表板標題用的寵物肖像
+    QImage portrait(const QString &action, int tick, const QString &species = QString(), const QString &color = QString()) const;   // 儀表板標題用的寵物肖像
     QColor bodyColor() const;                                  // 這隻寵物的主色（卡片配色用）
+    void comeHere();                                           // 叫牠到滑鼠所在的螢幕
     void setHeld(bool held);                                   // 儀表板「接手」時寵物先藏起來，收起時再回來
     void setAutostart(bool on);
     void startFocus(int minutes);
@@ -111,6 +158,7 @@ private:
     QDateTime m_lastSaid, m_muteUntil, m_focusUntil;
     QTimer m_focus;
     PetDash *m_dash = nullptr;
+    PetMenu *m_pop = nullptr;
     PetGame *m_game = nullptr;
     int m_activeMinutes = 0;
     bool m_toldTray = false, m_held = false, m_heldWasVisible = false;

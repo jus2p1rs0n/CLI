@@ -193,7 +193,7 @@ void Backend::startLogin(const QVariant &a0, const QVariant &a1, const QVariant 
         }
         m_loginStatus = ok ? QStringLiteral("登入成功") + avatarNote : QStringLiteral("登入失敗：") + last;
         reloadAccounts(); reloadReports();
-        emit accountsChanged(); emit loginChanged();
+        emit accountsChanged(); emit reportsChanged(); emit reportStateChanged(); emit loginChanged();
         emit toast(m_loginStatus);
         if (ok) syncToCli();
     });

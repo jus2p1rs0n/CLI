@@ -1,7 +1,7 @@
 import QtQuick
 import "."
 
-// Material 風格滑桿：拖曳、點擊軌道、可選刻度
+// 滑桿：液柱＋圓鈕，可拖曳、可點軌道、可用左右鍵
 Item {
     id: s
     property real value: 0
@@ -14,57 +14,47 @@ Item {
     signal moved(real v)
     implicitHeight: 48
     implicitWidth: 220
+    activeFocusOnTab: true
+    Keys.onLeftPressed: nudge(-1)
+    Keys.onRightPressed: nudge(1)
+    function nudge(d) { var k = step > 0 ? step : (to - from) / 20; var v = Math.max(from, Math.min(to, value + d * k)); if (v !== value) moved(v) }
 
-    // 拖曳中的暫存值：不直接改 value，才不會把使用者綁定的 value（例如 Backend 設定）弄斷；
-    // 放開後恢復跟隨外部值，所以主題切換或其他地方改了設定，滑桿一定會同步。
+    // 拖曳中的暫存值：不直接改 value，才不會把使用者綁定的 value（例如 Backend 設定）弄斷；放開後恢復跟隨外部值
     property real dragValue: NaN
     readonly property real current: isNaN(dragValue) ? value : dragValue
     readonly property real ratio: Math.max(0, Math.min(1, (current - from) / Math.max(0.000001, to - from)))
     readonly property string shown: Number(current).toFixed(decimals) + suffix
+    readonly property real knobW: 26
+    readonly property real reach: width - knobW
 
     function apply(px) {
-        var t = Math.max(0, Math.min(1, px / Math.max(1, track.width)))
+        var t = Math.max(0, Math.min(1, (px - knobW / 2) / Math.max(1, reach)))
         var v = from + t * (to - from)
-        if (step > 0) v = Math.round(v / step) * step
+        if (step > 0) v = from + Math.round((v - from) / step) * step
         v = Math.max(from, Math.min(to, v))
         if (v !== s.current) { s.dragValue = v; s.moved(v) }
     }
 
-    Text {
-        visible: s.showValue
-        anchors.right: parent.right
-        y: -2
-        text: s.shown; color: M3.c.primary
-        font.pixelSize: M3.tLabel; font.weight: Font.Bold
-    }
+    Text { visible: s.showValue; anchors.right: parent.right; y: -4; text: s.shown; color: M3.accent; font.pixelSize: M3.tLabel; font.weight: Font.Bold }
 
-    Rectangle {
+    Tube {
         id: track
-        anchors.left: parent.left
-        anchors.right: parent.right
-        y: 24; height: 6; radius: 3
-        color: M3.c.surfaceContainerHighest
-        Rectangle {
-            width: track.width * s.ratio; height: parent.height; radius: 3
-            color: M3.c.primary
-            Behavior on width { NumberAnimation { duration: M3.dShort } }
-        }
+        y: 24; width: parent.width; height: 14
+        value: (s.knobW / 2 + s.reach * s.ratio) / Math.max(1, width)
+        Behavior on shown { NumberAnimation { duration: hit.pressed ? 0 : M3.dMed; easing.type: Easing.OutCubic } }
     }
-    Rectangle {
-        id: knob
-        x: track.width * s.ratio - width / 2
-        y: 27 - height / 2
-        width: hit.pressed || hit.containsMouse ? 22 : 18
-        height: width; radius: width / 2
-        color: M3.c.primary
-        border.width: 2; border.color: M3.c.surface
-        Behavior on width { NumberAnimation { duration: M3.dShort; easing.type: Easing.BezierSpline; easing.bezierCurve: M3.spring } }
-        Behavior on x { NumberAnimation { duration: M3.dShort } }
+    Item {
+        x: s.reach * s.ratio; y: 31 - height / 2
+        width: s.knobW; height: s.knobW
+        Behavior on x { enabled: !hit.pressed; NumberAnimation { duration: M3.dMed; easing.type: Easing.OutCubic } }
+        scale: hit.pressed ? 1.14 : hit.containsMouse ? 1.06 : 1
+        Behavior on scale { NumberAnimation { duration: M3.dMed; easing.type: Easing.OutBack } }
+        Milk { anchors.fill: parent; radius: height / 2; lift: 7; fill: M3.dark ? M3.mix(M3.ink, M3.accent, 0.15) : M3.sheet }
+        FocusRing { visible: s.activeFocus }
     }
     MouseArea {
         id: hit
-        anchors.fill: parent
-        anchors.topMargin: 10
+        anchors.fill: parent; anchors.topMargin: 12
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         preventStealing: true

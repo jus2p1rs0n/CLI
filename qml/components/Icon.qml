@@ -6,10 +6,10 @@ Text {
     property int size: 24
     property real fill: 0
     text: name
-    color: M3.c.onSurface
+    color: M3.ink
     font.family: "Material Symbols Rounded"
     font.pixelSize: size
-    font.variableAxes: ({ "FILL": fill, "wght": 400, "GRAD": 0, "opsz": 24 })
+    font.variableAxes: ({ "FILL": fill, "wght": 500, "GRAD": 0, "opsz": 24 })
     verticalAlignment: Text.AlignVCenter
     horizontalAlignment: Text.AlignHCenter
     renderType: Text.NativeRendering

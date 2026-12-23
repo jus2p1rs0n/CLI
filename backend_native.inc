@@ -866,7 +866,10 @@ void Backend::removeCliAccount(const QString &email) {
     QJsonArray rest; QStringList kill;
     for (const auto &v : d.array()) {
         QJsonObject o = v.toObject();
-        if (o.value("email").toString().compare(email, Qt::CaseInsensitive) == 0) kill << o.value("cookie_file").toString(); else rest.append(o);
+        if (o.value("email").toString().compare(email, Qt::CaseInsensitive) != 0) { rest.append(o); continue; }
+        kill << o.value("cookie_file").toString();
+        const QString pic = QDir::cleanPath(QDir(dir).absoluteFilePath(o.value("avatar_file").toString()));
+        if (underDir(dir + "/avatars", pic)) QFile::remove(pic);
     }
     for (const QString &k : kill) {
         QString p = QDir::cleanPath(QDir(dir).absoluteFilePath(k));
@@ -924,9 +927,10 @@ QString Backend::defaultCliColor(const QString &key) const {
     if (key == "current") return "REVERSE"; if (key == "below") return "RED_BG_WHITE"; return "DIM";
 }
 
+// 真的結束程式。不能用 quit()：Qt 6 會先問每個視窗能不能關，寵物和「收進系統匣」都會說不行，就永遠關不掉
 void Backend::quitApp() {
     shutdownTerminal();
-    QCoreApplication::quit();
+    QCoreApplication::exit(0);
 }
 
 // xterm 256 色 → #rrggbb

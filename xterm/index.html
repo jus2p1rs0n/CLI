@@ -4,15 +4,23 @@
 <meta charset="utf-8">
 <link rel="stylesheet" href="xterm.css">
 <style>
-  html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#1e1e1e; }
+  :root { --bg:transparent; --fg:#d4d4d4; --hot:#aeafad; }
+  html, body { margin:0; padding:0; height:100%; overflow:hidden; background:var(--bg);
+               text-spacing-trim:space-all; }                  /* 不讓瀏覽器自動擠壓全形標點，xterm 量字寬才會準，每行才對得齊 */
   #terminal { position:absolute; top:6px; left:8px; right:4px; bottom:4px; }
-  #ctx { position:fixed; display:none; z-index:10; min-width:150px; padding:6px; border-radius:10px;
-         background:#2b2b2e; color:#eee; font:12px "Segoe UI", sans-serif; box-shadow:0 8px 28px rgba(0,0,0,.45);
-         border:1px solid rgba(255,255,255,.12); }
-  #ctx div { padding:7px 12px; border-radius:6px; cursor:pointer; display:flex; justify-content:space-between; gap:18px; }
-  #ctx div:hover { background:rgba(255,255,255,.12); }
+  body:not(.ready) #terminal { visibility:hidden; }      /* 還沒拿到配色前先不顯示，才不會閃一下灰底 */
+  /* 捲軸：平常淡淡的一條，滑過去才變明顯，顏色跟著終端機配色 */
+  .xterm .xterm-viewport::-webkit-scrollbar { width:12px; }
+  .xterm .xterm-viewport::-webkit-scrollbar-track { background:transparent; }
+  .xterm .xterm-viewport::-webkit-scrollbar-thumb { min-height:44px; border:3px solid transparent; border-radius:6px; background:color-mix(in srgb, var(--fg) 24%, transparent) padding-box; }
+  .xterm .xterm-viewport::-webkit-scrollbar-thumb:hover { border-width:2px; background:color-mix(in srgb, var(--hot) 70%, transparent) padding-box; }
+  #ctx { position:fixed; display:none; z-index:10; min-width:190px; padding:6px; border-radius:20px;
+         background:color-mix(in srgb, var(--bg) 88%, var(--fg)); color:var(--fg); font:13px "Segoe UI", "Microsoft JhengHei UI", sans-serif;
+         box-shadow:0 10px 34px rgba(0,0,0,.34); }
+  #ctx div { padding:9px 14px; border-radius:14px; cursor:pointer; display:flex; justify-content:space-between; gap:22px; }
+  #ctx div:hover { background:color-mix(in srgb, var(--fg) 14%, transparent); }
   #ctx div.off { opacity:.4; pointer-events:none; }
-  #ctx small { opacity:.55; }
+  #ctx small { opacity:.6; }
 </style>
 </head>
 <body>
@@ -70,7 +78,9 @@ function applyConfig(){
   term.options.theme = theme;
   term.options.fontSize = o.fontSize;
   term.options.fontFamily = '"' + o.fontFamily + '", "Cascadia Mono", Consolas, monospace';
-  document.body.style.background = o.background;
+  const css = document.documentElement.style;
+  css.setProperty('--bg', o.background); css.setProperty('--fg', o.foreground); css.setProperty('--hot', o.cursor);
+  document.body.classList.add('ready');
   fit.fit();
 }
 let pendingPaste = false;
@@ -96,8 +106,8 @@ document.addEventListener('contextmenu', function(e){
   e.preventDefault();
   document.getElementById('m-copy').className = term.hasSelection() ? '' : 'off';
   ctx.style.display = 'block';
-  ctx.style.left = Math.min(e.clientX, window.innerWidth - 170) + 'px';
-  ctx.style.top = Math.min(e.clientY, window.innerHeight - 150) + 'px';
+  ctx.style.left = Math.min(e.clientX, window.innerWidth - 220) + 'px';
+  ctx.style.top = Math.max(4, Math.min(e.clientY, window.innerHeight - 170)) + 'px';
 });
 document.addEventListener('mousedown', function(e){ if (!ctx.contains(e.target)) ctx.style.display = 'none'; });
 document.getElementById('m-copy').onclick = function(){ doCopy(); ctx.style.display='none'; term.focus(); };

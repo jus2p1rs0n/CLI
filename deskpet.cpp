@@ -2,6 +2,7 @@
 #include "backend.h"
 #include "petdash.h"
 #include "petgame.h"
+#include "petmenu.h"
 #include "appupdater.h"
 
 #include <QActionGroup>
@@ -14,7 +15,6 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QInputDialog>
 #include <QLineEdit>
 #include <QMenu>
 #include <QFontDatabase>
@@ -178,6 +178,70 @@ void PetBubble::mousePressEvent(QMouseEvent *) {
     emit clicked(m_page);
 }
 
+// ───────────────────────── 應用程式裡的寵物 ─────────────────────────
+struct PetLook { QString species, color, name; };
+
+// 沒在桌面版選過，就用命令列版的那一隻；名字也一樣，都沒取過就用品種的預設名字
+static PetLook petLook(Backend *backend, const QJsonObject &all, const QJsonObject &cli) {
+    const QVariantMap set = backend->settings();
+    PetLook look{ set.value("petSpecies", cli.value("pet.species").toString("cat")).toString(),
+                  set.value("petColor", cli.value("pet.color").toString("auto")).toString(),
+                  set.value("petName").toString().trimmed() };
+    if (!all.contains(look.species)) look.species = "cat";
+    if (look.name.isEmpty()) look.name = cli.value("pet.name").toString();
+    if (look.name.isEmpty()) look.name = all.value(look.species).toObject().value("name").toString();
+    return look;
+}
+
+static Backend *s_petBackend = nullptr;
+static QJsonObject s_petData, s_petSpecies, s_petCli;
+
+void PetView::init(Backend *backend, const QString &rootDir) {
+    s_petBackend = backend;
+    s_petData = readJsonFile(QDir(rootDir).filePath("assets/pet/sprites.json"));
+    s_petSpecies = s_petData.value("species").toObject();
+    s_petCli = readJsonFile(QDir(rootDir).filePath("cli/cli_settings.json"));
+}
+
+QVariantMap PetView::look() const {
+    if (!s_petBackend || s_petSpecies.isEmpty()) return {};
+    const PetLook now = petLook(s_petBackend, s_petSpecies, s_petCli);
+    const QJsonObject sp = s_petSpecies.value(now.species).toObject();
+    return { { "species", now.species }, { "fur", now.color }, { "name", now.name },
+             { "label", sp.value("label").toString() }, { "tintable", sp.value("tintable").toBool() } };
+}
+
+QVariantList PetView::kinds() const {
+    QVariantList out;
+    for (const auto &v : s_petData.value("order").toArray())
+        out << QVariantMap{ { "id", v.toString() }, { "label", s_petSpecies.value(v.toString()).toObject().value("label").toString() } };
+    return out;
+}
+
+QVariantList PetView::furs() const {
+    QVariantList out;
+    for (const auto &v : s_petData.value("tints").toArray()) out << QVariantMap{ { "id", v.toArray().at(0).toString() }, { "label", v.toArray().at(1).toString() } };
+    return out;
+}
+
+PetView::PetView(QQuickItem *parent) : QQuickPaintedItem(parent) {
+    setAntialiasing(false);
+    if (s_petBackend) connect(s_petBackend, &Backend::settingsChanged, this, [this] { emit lookChanged(); update(); });
+}
+
+void PetView::paint(QPainter *p) {
+    if (!s_petBackend || s_petSpecies.isEmpty()) return;
+    PetLook look = petLook(s_petBackend, s_petSpecies, s_petCli);
+    if (!m_species.isEmpty()) look.species = m_species;
+    if (!m_fur.isEmpty()) look.color = m_fur;
+    const QJsonObject sp = s_petSpecies.value(look.species).toObject();
+    const QJsonArray frames = sp.value("frames").toObject().value(m_action + (m_flip ? "L" : "R")).toArray();
+    if (frames.isEmpty()) return;
+    p->setRenderHint(QPainter::SmoothPixmapTransform, false);          // 像素圖放大要保持銳利
+    p->drawImage(QRectF(0, 0, width(), height()),
+                 spriteImage(frames.at(m_frame % frames.size()).toArray(), sp.value("colors").toObject().value(look.color).toObject()));
+}
+
 // ───────────────────────── 寵物 ─────────────────────────
 DeskPet::DeskPet(Backend *backend, QObject *window, const QString &rootDir)
     : m_backend(backend), m_window(window), m_root(rootDir) {
@@ -198,18 +262,32 @@ DeskPet::DeskPet(Backend *backend, QObject *window, const QString &rootDir)
 
     m_dash = new PetDash(this);
     if (!qEnvironmentVariableIsEmpty("COOL_PET_MENU"))        // 只給截圖驗收用
-        QTimer::singleShot(4000, this, [this] { buildMenu(); m_menu->popup(QPoint(120, 120)); });
+        QTimer::singleShot(4000, this, [this] { showMenu(); });
     m_game = new PetGame(this);
     if (AppUpdater *u = AppUpdater::instance())
         connect(u, &AppUpdater::found, this, [this](const QString &v) { say(QStringLiteral("有新版本 v%1 了，點我就能更新。").arg(v), 6); });
+    // 選單用的圓體和圖示：新介面已經載入過；用舊介面時在這裡補上
+    const QStringList have = QFontDatabase::families();
+    const QDir fonts(QDir(rootDir).filePath(QStringLiteral("qml/fonts")));
+    if (!have.contains(QStringLiteral("Material Symbols Rounded"))) QFontDatabase::addApplicationFont(fonts.filePath(QStringLiteral("MaterialSymbolsRounded.ttf")));
+    if (!have.contains(QStringLiteral("Cool Round TC")))
+        for (const char *f : { "CoolRound-Regular.ttf", "CoolRound-Bold.ttf" }) QFontDatabase::addApplicationFont(fonts.filePath(QString::fromLatin1(f)));
     m_menu = new QMenu();
+    m_pop = new PetMenu(this);
+    connect(m_backend, &Backend::petPanelAsked, this, [this] { m_dash->popup(); });
+    connect(m_backend, &Backend::petMenuAsked, this, &DeskPet::showMenu);
     connect(m_menu, &QMenu::aboutToShow, this, &DeskPet::buildMenu);
     if (QSystemTrayIcon::isSystemTrayAvailable()) {
         m_tray = new QSystemTrayIcon(this);
-        m_tray->setContextMenu(m_menu);
         connect(m_tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason r) {
             if (r == QSystemTrayIcon::Trigger) m_dash->popup();                    // 系統匣左鍵＝袖珍儀表板
             else if (r == QSystemTrayIcon::DoubleClick) showMainWindow();
+            else if (r == QSystemTrayIcon::Context) {
+                if (setting("petMenuStyle", "bubbles").toString() == "classic") {
+                    SetForegroundWindow(HWND(winId()));                          // 不然點別的地方選單不會收起來
+                    m_menu->popup(QCursor::pos());
+                } else m_pop->open(QRect(QCursor::pos(), QSize(1, 1)), false);
+            }
         });
         connect(m_tray, &QSystemTrayIcon::messageClicked, this, [this] { m_dash->popup(); });
     }
@@ -219,6 +297,7 @@ DeskPet::DeskPet(Backend *backend, QObject *window, const QString &rootDir)
     applySettings();
     if (m_tray) m_tray->show();
     connect(m_backend, &Backend::settingsChanged, this, &DeskPet::applySettings);
+    connect(m_backend, &Backend::petCalled, this, &DeskPet::comeHere);
 
     m_clock.start();
     setMode(Mode::Fall, 0);
@@ -242,6 +321,7 @@ DeskPet::DeskPet(Backend *backend, QObject *window, const QString &rootDir)
 
 DeskPet::~DeskPet() {
     delete m_dash;
+    delete m_pop;
     delete m_menu;
 }
 
@@ -257,13 +337,10 @@ void DeskPet::setSetting(const char *key, const QVariant &value) {
 void DeskPet::applySettings() {
     const QJsonObject all = m_sprites.value("species").toObject();
     if (all.isEmpty()) { hide(); return; }
-    // 沒在桌面版選過，就用命令列版的那一隻
-    m_species = setting("petSpecies", m_cliSettings.value("pet.species").toString("cat")).toString();
-    if (!all.contains(m_species)) m_species = "cat";
-    m_color = setting("petColor", m_cliSettings.value("pet.color").toString("auto")).toString();
-    const QString cliName = m_cliSettings.value("pet.name").toString();
-    const QString mine = setting("petName", "").toString().trimmed();          // 桌面版自己取的名字優先，其次是命令列版的 /pet name
-    m_name = !mine.isEmpty() ? mine : cliName.isEmpty() ? all.value(m_species).toObject().value("name").toString() : cliName;
+    const PetLook look = petLook(m_backend, all, m_cliSettings);
+    m_species = look.species;
+    m_color = look.color;
+    m_name = look.name;
     const QString size = setting("petSize", "medium").toString();
     m_scale = size == "small" ? 3 : size == "large" ? 6 : 4;
     setFixedSize(kSpriteW * m_scale, kSpriteRows * m_scale);
@@ -312,15 +389,16 @@ void DeskPet::tick() {
     static int slow = 0;
     if (++slow % (2000 / kTickMs) == 0) {                     // 每 2 秒看一次有沒有全螢幕程式
         idleSeconds();
-        if (isVisible()) raise();                               // 保持在工作列之上
+        if (isVisible()) { raise(); m_dash->raiseProps(); }                         // 保持在工作列之上
         const bool full = userIsBusyFullscreen();
         if (full != m_fullscreen) { m_fullscreen = full; applySettings(); }
     }
     if (!isVisible()) return;
     ++m_frame;
     // 面板開在頭上時，寵物坐著陪看；被拖走時面板跟著走
-    const bool dash = m_dash->isVisible();
-    if (dash && (m_mode == Mode::Walk || m_mode == Mode::Sleep || m_mode == Mode::Idle)) setMode(Mode::Sit, 1000);   // 儀表板開著，坐著陪看
+    const bool dash = m_dash->isVisible() || m_pop->isVisible();
+    if (dash && (m_mode == Mode::Walk || m_mode == Mode::Sleep || m_mode == Mode::Idle
+                 || ((m_mode == Mode::Happy || m_mode == Mode::Dizzy) && m_clock.elapsed() > m_modeUntil))) setMode(Mode::Sit, 1000);   // 儀表板開著，坐著陪看
 
     const QRect a = area();
     const double floor = a.bottom() + 1 - height();
@@ -361,7 +439,7 @@ void DeskPet::tick() {
     }
     move(m_pos.toPoint());
     m_game->step();
-    if (dash) m_dash->follow();
+    if (m_dash->isVisible()) m_dash->follow();
     if (m_bubble.isVisible()) m_bubble.follow(QPoint(x() + width() / 2, y()));
     update();
 }
@@ -392,11 +470,20 @@ void DeskPet::paintEvent(QPaintEvent *) {
 
 void DeskPet::closeEvent(QCloseEvent *e) { e->ignore(); }
 
-QImage DeskPet::portrait(const QString &action, int tick) const {
-    const QJsonObject sp = m_sprites.value("species").toObject().value(m_species).toObject();
+void DeskPet::comeHere() {
+    const QScreen *s = QApplication::screenAt(QCursor::pos());
+    const QRect a = s ? s->availableGeometry() : area();
+    m_pos = QPointF(qBound(a.left(), QCursor::pos().x() - width() / 2, a.right() - width()), a.center().y());
+    m_velocity = QPointF();
+    setSetting("petEnabled", true);
+    setMode(Mode::Fall, 0);
+}
+
+QImage DeskPet::portrait(const QString &action, int tick, const QString &species, const QString &color) const {
+    const QJsonObject sp = m_sprites.value("species").toObject().value(species.isEmpty() ? m_species : species).toObject();
     const QJsonArray frames = sp.value("frames").toObject().value(action + "R").toArray();
     if (frames.isEmpty()) return QImage();
-    return spriteImage(frames.at(tick % frames.size()).toArray(), sp.value("colors").toObject().value(m_color).toObject());
+    return spriteImage(frames.at(tick % frames.size()).toArray(), sp.value("colors").toObject().value(color.isEmpty() ? m_color : color).toObject());
 }
 
 DeskPet::PetBody DeskPet::body(const QString &action, int tick) const {
@@ -443,6 +530,9 @@ DeskPet::PetBody DeskPet::body(const QString &action, int tick) const {
         for (int x = 0; x < kSpriteW; ++x)
             if (fixed.pixelColor(x, y).alpha() > 0) box = box.isNull() ? QRect(x, y, 1, 1) : box.united(QRect(x, y, 1, 1));
     if (box.isNull()) return b;
+    const bool panda = m_species == QLatin1String("panda"), bird = m_species == QLatin1String("penguin") || m_species == QLatin1String("chick");
+    b.fur = colorOf(panda ? 'D' : 'B'); b.light = panda ? b.fur.lighter(150) : colorOf('H'); b.shade = panda ? b.fur.darker(130) : colorOf('S');
+    b.line = outline; b.foot = colorOf(bird ? 'Y' : 'D'); b.belly = menuLook().hover;
     b.crop = box;
     b.img = fixed.copy(box);
     b.eyeRow = qBound(0, (eye < 0 ? box.height() / 2 : eye) - box.y(), box.height() - 5);
@@ -499,6 +589,7 @@ void DeskPet::mouseMoveEvent(QMouseEvent *e) {
     m_lastMouse = g;
     m_pos = g - m_grabOffset;
     move(m_pos.toPoint());
+    m_dash->petMoved();
 }
 
 void DeskPet::mouseReleaseEvent(QMouseEvent *e) {
@@ -507,7 +598,7 @@ void DeskPet::mouseReleaseEvent(QMouseEvent *e) {
     if (!m_dragged) {                                              // 摸一下：開心，順便報告現況
         setMode(Mode::Happy, 2000);
         m_bubble.hide();
-        m_dash->popup();
+        if (m_dash->isVisible()) m_dash->hide(); else m_dash->popup();      // 再點一下就收起
         return;
     }
     if (m_mouseClock.elapsed() > 120) m_velocity = QPointF();
@@ -516,7 +607,15 @@ void DeskPet::mouseReleaseEvent(QMouseEvent *e) {
     setMode(Mode::Fall, 0);
 }
 
-void DeskPet::contextMenuEvent(QContextMenuEvent *e) { m_menu->popup(e->globalPos()); }
+void DeskPet::contextMenuEvent(QContextMenuEvent *) { showMenu(); }
+
+void DeskPet::showMenu() {
+    const bool here = isVisible();
+    m_bubble.hide();
+    if (m_dash->isVisible()) m_dash->hide();
+    if (setting("petMenuStyle", "bubbles").toString() == "classic") m_menu->popup(here ? geometry().center() : QCursor::pos());
+    else m_pop->open(here ? geometry() : QRect(QCursor::pos(), QSize(1, 1)), here);
+}
 
 // ───────────────────────── 系統匣／右鍵選單 ─────────────────────────
 bool DeskPet::mainHidden() const {
@@ -561,7 +660,7 @@ void DeskPet::onHiddenToTray() {
 }
 
 // 選單的外觀跟著目前的寵物：底色、文字色、強調色取自牠現在的毛色，字體依品種挑選。
-void DeskPet::styleMenu() {
+DeskPet::MenuLook DeskPet::menuLook() const {
     const QJsonObject sp = m_sprites.value("species").toObject().value(m_species).toObject();
     const QJsonObject pal = sp.value("colors").toObject().value(m_color).toObject();
     auto colorOf = [&](const char *key, const QColor &fallback) {
@@ -580,15 +679,31 @@ void DeskPet::styleMenu() {
     const QColor ink = hsl(s0 * 0.9f, 0.16f), muted = hsl(s0 * 0.5f, 0.45f);
     const QColor accent = hsl(qMax(s0, 0.40f), 0.40f), border = hsl(s0, 0.72f);
 
-    // 字體：每個品種一個個性，找不到就退回預設
-    static const QHash<QString, QStringList> fonts = {
-        { "cat", { "Microsoft JhengHei UI" } }, { "dog", { "Microsoft JhengHei UI" } }, { "rabbit", { "Microsoft JhengHei UI Light", "Microsoft JhengHei UI" } },
-        { "fox", { "DFKai-SB", "標楷體", "Microsoft JhengHei UI" } }, { "panda", { "DFKai-SB", "標楷體", "Microsoft JhengHei UI" } },
-        { "penguin", { "Bahnschrift", "Microsoft JhengHei UI" } }, { "chick", { "Segoe UI Semibold", "Microsoft JhengHei UI" } },
-        { "slime", { "Segoe UI Variable Text", "Microsoft JhengHei UI" } } };
-    QString family = QStringLiteral("Microsoft JhengHei UI");
-    const QStringList have = QFontDatabase::families();
+    // 字體：預設是圓體；狐狸和熊貓用毛筆味的楷體，企鵝用窄一點的字
+    static const QHash<QString, QStringList> fonts = { { "fox", { "DFKai-SB", "標楷體" } }, { "panda", { "DFKai-SB", "標楷體" } }, { "penguin", { "Bahnschrift" } } };
+    static const QStringList have = QFontDatabase::families();         // 很慢，查一次就好
+    QString family = have.contains(QStringLiteral("Cool Round TC")) ? QStringLiteral("Cool Round TC") : QStringLiteral("Microsoft JhengHei UI");
     for (const QString &f : fonts.value(m_species)) if (have.contains(f)) { family = f; break; }
+    return { bg, hover, line, ink, muted, accent, border, family };
+}
+
+DeskPet::MonthState DeskPet::monthState() const {
+    MonthState m;
+    const QString month = QDate::currentDate().toString(QStringLiteral("yyyy-MM"));
+    for (const QVariant &v : m_backend->reports()) {
+        const QVariantMap r = v.toMap();
+        if (r.value("month").toString() != month) continue;
+        const double minutes = r.value("platform").toDouble();
+        const int sec = qRound(minutes * 60), threshold = setting("reportThreshold", 720).toInt();
+        m.has = true;
+        m.text = QStringLiteral("%1 小時 %2 分 %3 秒").arg(sec / 3600).arg(sec / 60 % 60).arg(sec % 60);
+        m.ratio = threshold > 0 ? minutes / threshold : -1;
+    }
+    return m;
+}
+
+void DeskPet::styleMenu() {
+    const auto [bg, hover, line, ink, muted, accent, border, family] = menuLook();
     const bool serif = family == "DFKai-SB" || family == "標楷體";
     const int px = serif ? 15 : 14;
 
@@ -659,21 +774,32 @@ void DeskPet::buildMenu() {
     auto add = [this](QMenu *m, const QString &text, std::function<void()> fn) {
         return m->addAction(text, this, fn);
     };
+    // 新選單要用的：圖示、短的名字、旁邊的現況、分類（main 常用、more 其他、toggle 開關、end 最下面）
+    auto panel = [](QAction *a) { a->setProperty("panel", true); return a; };      // 按了會打開面板
+    auto mark = [](QAction *a, const char *icon, const char *name, const char *kind, const QString &info = QString()) {
+        a->setProperty("glyph", QString::fromLatin1(icon));
+        a->setProperty("short", QString::fromUtf8(name));
+        a->setProperty("kind", QString::fromLatin1(kind));
+        a->setProperty("info", info);
+        return a;
+    };
     const bool secret = locked();
     // 鎖定中只能打開畫面解鎖，不能從選單直接操作資料
     if (!secret) {
-        add(m_menu, QStringLiteral("儀表板"), [this] { m_dash->popup(); });
+        mark(panel(add(m_menu, QStringLiteral("儀表板"), [this] { m_dash->popup(); })), "dashboard", "儀表板", "main");
         QMenu *mini = m_menu->addMenu(QStringLiteral("袖珍頁面"));
+        mark(mini->menuAction(), "widgets", "頁面", "more");
         const std::pair<const char *, PetDash::Page> pages[] = {
             { "報表", PetDash::Page::Reports }, { "帳號", PetDash::Page::Accounts }, { "課程", PetDash::Page::Courses },
             { "工作紀錄", PetDash::Page::Work }, { "指令搜尋", PetDash::Page::Quick }, { "迷你終端機", PetDash::Page::Terminal },
             { "設定", PetDash::Page::Settings }, { "說明", PetDash::Page::Help } };
-        for (const auto &pg : pages) add(mini, QString::fromUtf8(pg.first), [this, page = pg.second] { m_dash->popup(page); });
+        for (const auto &pg : pages) panel(add(mini, QString::fromUtf8(pg.first), [this, page = pg.second] { m_dash->popup(page); }));
         m_menu->addSeparator();
 
         const QVariantList accounts = m_backend->accounts();
         const int current = m_backend->property("selected").toInt();
         QMenu *acc = m_menu->addMenu(QStringLiteral("帳號"));
+        mark(acc->menuAction(), "group", "帳號", "main", current >= 0 && current < accounts.size() ? accounts.at(current).toMap().value("name").toString() : QStringLiteral("還沒有"));
         auto *group = new QActionGroup(acc);
         for (int i = 0; i < accounts.size(); ++i) {
             const QVariantMap a = accounts.at(i).toMap();
@@ -687,10 +813,11 @@ void DeskPet::buildMenu() {
         acc->addSeparator();
         if (!accounts.isEmpty())
             add(acc, QStringLiteral("重新登入目前帳號（背景）"), [this] { m_backend->loginSelected(QStringLiteral("headless")); });
-        add(acc, QStringLiteral("新增帳號…"), [this] { m_dash->popup(PetDash::Page::AddAccount); });
+        panel(add(acc, QStringLiteral("新增帳號…"), [this] { m_dash->popup(PetDash::Page::AddAccount); }));
         add(acc, QStringLiteral("重新讀取帳號與紀錄"), [this] { m_backend->refresh(); });
 
         QMenu *course = m_menu->addMenu(QStringLiteral("開啟課程"));
+        mark(course->menuAction(), "school", "課程", "main", QStringLiteral("%1 個網址").arg(m_backend->courses().size()));
         QStringList categories;
         QHash<QString, QVariantList> urls;
         for (const QVariant &v : m_backend->courses()) {
@@ -702,17 +829,19 @@ void DeskPet::buildMenu() {
         for (const QString &cat : categories) {
             const QVariantList list = urls.value(cat);
             QMenu *m = course->addMenu(QStringLiteral("%1（%2）").arg(cat).arg(list.size()));
-            add(m, QStringLiteral("整組開啟（看得到瀏覽器，會開應用程式）"),
+            add(m, QStringLiteral("整組開啟（會打開應用程式）"),
                 [this, list, cat] { m_backend->openCourses(list, QStringLiteral("headed"), QStringLiteral("分類「%1」").arg(cat)); });
             add(m, QStringLiteral("整組開啟（在背景）"),
                 [this, list, cat] { m_backend->openCourses(list, QStringLiteral("headless"), QStringLiteral("分類「%1」").arg(cat)); });
         }
         if (!categories.isEmpty()) course->addSeparator();
-        add(course, QStringLiteral("管理課程網址…"), [this] { m_dash->popup(PetDash::Page::Courses); });
+        panel(add(course, QStringLiteral("管理課程網址…"), [this] { m_dash->popup(PetDash::Page::Courses); }));
 
         QMenu *report = m_menu->addMenu(QStringLiteral("學習時數"));
+        const MonthState month = monthState();
+        mark(report->menuAction(), "monitoring", "時數", "main", month.ratio >= 0 ? QStringLiteral("%1%").arg(int(month.ratio * 100)) : QString());
         add(report, QStringLiteral("更新本月報表"), [this] { m_backend->refreshReports(); });
-        add(report, QStringLiteral("查看報表"), [this] { m_dash->popup(PetDash::Page::Reports); });
+        panel(add(report, QStringLiteral("查看報表"), [this] { m_dash->popup(PetDash::Page::Reports); }));
         for (const auto &f : { std::pair{ "txt", "匯出文字檔" }, std::pair{ "csv", "匯出 CSV" }, std::pair{ "json", "匯出 JSON" } })
             add(report, QString::fromUtf8(f.second), [this, fmt = QString::fromLatin1(f.first)] { m_backend->exportReport(fmt); });
         add(report, QStringLiteral("打開匯出資料夾"), [this] { m_backend->openFolder(m_backend->property("exportDir")); });
@@ -724,47 +853,45 @@ void DeskPet::buildMenu() {
             add(running, QStringLiteral("停止：%1").arg(s.value("label").toString()),
                 [this, id = s.value("id")] { m_backend->stopSession(id); });
         }
+        mark(running->menuAction(), "terminal", "執行", "more", running->isEmpty() ? QStringLiteral("沒有") : QStringLiteral("%1 個").arg(running->actions().size()));
         if (running->isEmpty()) running->addAction(QStringLiteral("目前沒有"))->setEnabled(false);
     }
 
     {
         QMenu *game = m_menu->addMenu(m_game->active() ? QStringLiteral("小遊戲（進行中）") : QStringLiteral("小遊戲"));
+        mark(game->menuAction(), "sports_basketball", "遊戲", "more", m_game->active() ? QStringLiteral("進行中") : QStringLiteral("%1 分").arg(m_game->points()));
         for (auto s : { PetGame::Sport::Basket, PetGame::Sport::Soccer, PetGame::Sport::Badminton })
             add(game, QStringLiteral("%1（60 秒）").arg(PetGame::sportName(s)), [this, s] { m_game->start(s); });
         if (m_game->active()) add(game, QStringLiteral("結束這一局"), [this] { m_game->stop(); });
         game->addSeparator();
-        add(game, QStringLiteral("多人連線…"), [this] { m_dash->popup(PetDash::Page::Games); });
+        panel(add(game, QStringLiteral("多人連線…"), [this] { m_dash->popup(PetDash::Page::Games); }));
         game->addAction(QStringLiteral("累積積分：%1").arg(m_game->points()))->setEnabled(false);
     }
     QMenu *focus = m_menu->addMenu(m_focusUntil.isValid()
         ? QStringLiteral("專注鐘（剩 %1 分）").arg((QDateTime::currentDateTime().secsTo(m_focusUntil) + 59) / 60)
         : QStringLiteral("專注鐘"));
+    mark(focus->menuAction(), "timer", "專注", "main",
+         m_focusUntil.isValid() ? QStringLiteral("剩 %1 分").arg((QDateTime::currentDateTime().secsTo(m_focusUntil) + 59) / 60) : QString());
     if (m_focusUntil.isValid()) add(focus, QStringLiteral("停止"), [this] { startFocus(0); });
     else for (int minutes : { 15, 25, 50 })
         add(focus, QStringLiteral("專注 %1 分鐘").arg(minutes), [this, minutes] { startFocus(minutes); });
 
-    if (!secret) add(m_menu, m_backend->property("dark").toBool() ? QStringLiteral("切換成淺色") : QStringLiteral("切換成深色"), [this] {
-        m_backend->setScheme(m_backend->property("seed"), m_backend->property("variant"),
-                             !m_backend->property("dark").toBool(), m_backend->property("contrast"));
-    });
+    if (!secret) {
+        const bool dark = m_backend->property("dark").toBool();
+        QAction *d = mark(add(m_menu, dark ? QStringLiteral("切換成淺色") : QStringLiteral("切換成深色"), [this] {
+            m_backend->setScheme(m_backend->property("seed"), m_backend->property("variant"),
+                                 !m_backend->property("dark").toBool(), m_backend->property("contrast"));
+        }), "dark_mode", "深色", "toggle");
+        d->setProperty("on", dark);
+        d->setProperty("stay", true);
+    }
     m_menu->addSeparator();
 
     QMenu *pet = m_menu->addMenu(QStringLiteral("寵物：%1").arg(m_name));
+    mark(pet->menuAction(), "pets", "寵物", "main", m_name);
     const bool on = setting("petEnabled", true).toBool();
-    add(pet, on ? QStringLiteral("讓牠休息（收起來）") : QStringLiteral("叫牠出來"), [this, on] { setSetting("petEnabled", !on); });
-    add(pet, QStringLiteral("改名字…"), [this] {
-        bool ok = false;
-        const QString t = QInputDialog::getText(nullptr, QStringLiteral("幫寵物取名字"),
-            QStringLiteral("新名字（最多 12 個字，留空＝改回預設）："), QLineEdit::Normal, m_name, &ok);
-        if (ok) setSetting("petName", t.trimmed().left(12));
-    });
-    add(pet, QStringLiteral("叫牠過來"), [this] {
-        const QRect a = QApplication::screenAt(QCursor::pos()) ? QApplication::screenAt(QCursor::pos())->availableGeometry() : area();
-        m_pos = QPointF(qBound(a.left(), QCursor::pos().x() - width() / 2, a.right() - width()), a.center().y());
-        m_velocity = QPointF();
-        setSetting("petEnabled", true);
-        setMode(Mode::Fall, 0);
-    });
+    if (!secret) panel(add(pet, QStringLiteral("編輯名字和造型…"), [this] { m_dash->popup(PetDash::Page::Pet); }));
+    add(pet, QStringLiteral("叫牠過來"), [this] { comeHere(); });
     auto choices = [&](const QString &title, const char *key, const QList<QPair<QString, QString>> &items, const QString &current) {
         QMenu *m = pet->addMenu(title);
         auto *group = new QActionGroup(m);
@@ -773,6 +900,11 @@ void DeskPet::buildMenu() {
             act->setCheckable(true);
             act->setChecked(it.first == current);
             group->addAction(act);
+            const bool kind = !qstrcmp(key, "petSpecies"), fur = !qstrcmp(key, "petColor");
+            if (kind || fur) {                                          // 看圖選
+                act->setProperty("pic", kind ? portrait(QStringLiteral("idle"), 0, it.first) : portrait(QStringLiteral("idle"), 0, QString(), it.first));
+                act->setProperty("short", it.first == "auto" ? QStringLiteral("原色") : it.second);
+            }
         }
     };
     const QJsonObject all = m_sprites.value("species").toObject();
@@ -780,40 +912,47 @@ void DeskPet::buildMenu() {
     for (const auto &v : m_sprites.value("order").toArray())
         species.append({ v.toString(), all.value(v.toString()).toObject().value("label").toString() });
     for (const auto &v : m_sprites.value("tints").toArray()) tints.append({ v.toArray().at(0).toString(), v.toArray().at(1).toString() });
-    choices(QStringLiteral("面板樣式"), "petDashStyle", { { "body", QStringLiteral("寵物身體（放大成面板）") }, { "card", QStringLiteral("簡約卡片") } },
-            setting("petDashStyle", "body").toString());
-    {
-        QAction *an = add(pet, QStringLiteral("展開與收起動畫"), [this] { setSetting("petDashAnim", !setting("petDashAnim", true).toBool()); });
-        an->setCheckable(true);
-        an->setChecked(setting("petDashAnim", true).toBool());
-    }
     choices(QStringLiteral("品種"), "petSpecies", species, m_species);
     if (all.value(m_species).toObject().value("tintable").toBool()) choices(QStringLiteral("毛色"), "petColor", tints, m_color);
     choices(QStringLiteral("大小"), "petSize", { { "small", QStringLiteral("小") }, { "medium", QStringLiteral("中") }, { "large", QStringLiteral("大") } },
             setting("petSize", "medium").toString());
+    const QString how = setting("petDashShow", "project").toString();
+    choices(QStringLiteral("左鍵點牠時"), "petDashShow", PetDash::shows(), how);
+    if (how != "body" && how != "side") choices(QStringLiteral("儀表板的形狀"), "petDashStyle", PetDash::styles(), setting("petDashStyle", "wide").toString());      // 這兩種沒有形狀可以選
+    choices(QStringLiteral("右鍵選單的樣子"), "petMenuStyle", PetMenu::styles(), setting("petMenuStyle", "bubbles").toString());
+    {
+        QAction *an = add(pet, QStringLiteral("打開和收起時播動畫"), [this] { setSetting("petDashAnim", !setting("petDashAnim", true).toBool()); });
+        an->setCheckable(true);
+        an->setChecked(setting("petDashAnim", true).toBool());
+    }
+    add(pet, on ? QStringLiteral("收起來，不顯示在桌面上") : QStringLiteral("顯示在桌面上"), [this, on] { setSetting("petEnabled", !on); });
 
     const bool reminders = setting("petReminders", true).toBool();
     QAction *r = add(m_menu, QStringLiteral("寵物提醒"), [this, reminders] { setSetting("petReminders", !reminders); });
+    mark(r, "notifications", "提醒", "toggle");
     r->setCheckable(true);
     r->setChecked(reminders);
     const bool muted = m_muteUntil > QDateTime::currentDateTime();
-    add(m_menu, muted ? QStringLiteral("解除勿擾") : QStringLiteral("勿擾 1 小時"), [this, muted] {
+    QAction *quiet = mark(add(m_menu, muted ? QStringLiteral("解除勿擾") : QStringLiteral("勿擾 1 小時"), [this, muted] {
         m_muteUntil = muted ? QDateTime() : QDateTime::currentDateTime().addSecs(3600);
         if (!muted) m_bubble.hide();
-    });
+    }), "do_not_disturb_on", "勿擾", "toggle");
+    quiet->setProperty("on", muted);
+    quiet->setProperty("stay", true);
     const bool autostartOn = autostart();
     QAction *boot = add(m_menu, QStringLiteral("開機時自動啟動"), [this, autostartOn] { setAutostart(!autostartOn); });
+    mark(boot, "rocket_launch", "開機啟動", "toggle");
     boot->setCheckable(true);
     boot->setChecked(autostartOn);
     m_menu->addSeparator();
-    add(m_menu, secret ? QStringLiteral("開啟應用程式解鎖") : QStringLiteral("開啟應用程式"), [this] { showMainWindow(); });
-    add(m_menu, QStringLiteral("結束程式"), [] { QApplication::quit(); });
+    mark(add(m_menu, secret ? QStringLiteral("開啟應用程式解鎖") : QStringLiteral("開啟應用程式"), [this] { showMainWindow(); }), "open_in_new", "開啟程式", "end");
+    mark(add(m_menu, QStringLiteral("結束程式"), [this] { m_backend->quitApp(); }), "power_settings_new", "結束程式", "end");
     styleMenu();
 }
 
 // ───────────────────────── 提醒 ─────────────────────────
 void DeskPet::say(const QString &text, int page) {
-    if (m_dash->isVisible()) { m_dash->flash(text); return; }     // 儀表板開著：說在儀表板上
+    if (m_dash->busy()) { m_dash->flash(text); return; }     // 儀表板開著：說在儀表板上
     if (!isVisible()) {
         if (m_tray) m_tray->showMessage(m_name, text, m_tray->icon(), 8000);
         return;

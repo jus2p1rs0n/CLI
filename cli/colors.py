@@ -273,7 +273,9 @@ def display_width(s: str) -> int:
 def status_line(label: str, tag: str):
     color = TAG_COLORS.get(tag, RESET)
     try:
-        dots = "." * max(2, 52 - display_width(label))
+        # 終端機比較窄時點點跟著縮短，後面的 [ OK ] 才不會折到下一行
+        room = min(52, shutil.get_terminal_size((80, 24)).columns - TAG_WIDTH - 5)
+        dots = "." * max(1, room - display_width(label))
     except Exception:
         dots = ".."
     try:

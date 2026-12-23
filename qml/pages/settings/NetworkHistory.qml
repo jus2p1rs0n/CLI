@@ -2,202 +2,76 @@ import QtQuick
 import Cool 1.0
 import "../../components"
 
+// 網路紀錄：留多久、記什麼、用了多少空間
 Column {
     id: page
     signal notify(string text)
     width: parent ? parent.width : 0
-    spacing: M3.gap
+    spacing: M3.gapLg
 
-    property bool confirmClear: false
+    readonly property string mode: Backend.settings.networkMode || "keep"
+    readonly property int minutes: Math.max(1, Backend.settings.retention || 1440)
+    readonly property int unit: minutes % 1440 === 0 ? 1440 : minutes % 60 === 0 ? 60 : 1
+    readonly property int amount: Math.max(1, Math.round(minutes / unit))
+    readonly property real megabytes: Backend.sessions.reduce(function (n, s) { return n + (s.bytes || 0) }, 0) / 1048576
+    readonly property int events: Backend.sessions.reduce(function (n, s) { return n + (s.events_n || 0) }, 0)
 
-    // 保留策略
-    Card {
-        id: retCard
-        width: parent.width
-        height: b1.height + 44
-        property int retMin: Math.max(1, Backend.settings.retention || 1440)
-        property int unitMul: retMin % 1440 === 0 ? 1440 : (retMin % 60 === 0 ? 60 : 1)
-        Column {
-            id: b1
-            x: 22; y: 22; width: parent.width - 44; spacing: 4
-
-            SectionTitle {
-                width: parent.width
-                eyebrow: "RETENTION"
-                title: "保留策略"
-                desc: "網路紀錄不設工作階段或事件筆數上限；可永久保留、停用，或在工作階段結束後自動刪除整筆舊紀錄"
-            }
-
+    Block {
+        title: "要不要記錄"
+        desc: "登入、開課程和更新報表時發出的請求，都會存在這台電腦，不會傳到別的地方。"
+        Pref {
+            title: "紀錄方式"; icon: "policy"
+            desc: page.mode === "expire" ? "工作結束後，過了下面設定的時間就整筆刪掉" : page.mode === "disabled" ? "課程照樣會開，進度可以在「網路、正在運行」看，但不會留下紀錄" : "全部留著，直到你自己刪"
+            Seg { small: true; model: ["一直留著", "自動刪除", "不要記錄"]; currentIndex: page.mode === "expire" ? 1 : page.mode === "disabled" ? 2 : 0; onPicked: (i) => Backend.updateSetting("networkMode", ["keep", "expire", "disabled"][i]) }
+        }
+        Unfold {
+            shown: page.mode === "expire"
             Pref {
-                width: parent.width
-                title: "紀錄方式"
-                desc: "停用時開啟課程仍會執行，進度直接顯示在「正在運行」，不保存為網路事件"
-                icon: "policy"
-                Seg {
-                    anchors.verticalCenter: parent.verticalCenter
-                    model: ["永久保留", "自動刪除", "停用新紀錄"]
-                    currentIndex: Backend.settings.networkMode === "expire" ? 1 : Backend.settings.networkMode === "disabled" ? 2 : 0
-                    onPicked: function (i) { Backend.updateSetting("networkMode", ["keep", "expire", "disabled"][i]) }
-                }
-            }
-            Pref {
-                width: parent.width
-                visible: Backend.settings.networkMode === "expire"
-                title: "保留時間"
-                desc: "工作階段結束後超過這段時間，整筆紀錄會自動刪除"
-                icon: "event_repeat"
-                Row {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 12
-                    Slider {
-                        width: 200; anchors.verticalCenter: parent.verticalCenter
-                        from: 1; to: 90; step: 1
-                        suffix: retCard.unitMul === 1440 ? " 天" : retCard.unitMul === 60 ? " 小時" : " 分鐘"
-                        value: Math.max(1, Math.round(retCard.retMin / retCard.unitMul))
-                        onMoved: function (v) { Backend.updateSetting("retention", Math.round(v) * retCard.unitMul) }
-                    }
-                    Seg {
-                        anchors.verticalCenter: parent.verticalCenter
-                        model: ["分鐘", "小時", "天"]
-                        currentIndex: retCard.unitMul === 1440 ? 2 : retCard.unitMul === 60 ? 1 : 0
-                        onPicked: function (i) {
-                            var cur = Math.max(1, Math.round(retCard.retMin / retCard.unitMul))
-                            Backend.updateSetting("retention", cur * [1, 60, 1440][i])
-                        }
-                    }
-                }
+                title: "留多久"; icon: "event_repeat"
+                Slider { width: 220; from: 1; to: 90; step: 1; suffix: page.unit === 1440 ? " 天" : page.unit === 60 ? " 小時" : " 分鐘"; value: page.amount; onMoved: (v) => Backend.updateSetting("retention", Math.round(v) * page.unit) }
+                Seg { anchors.verticalCenter: parent.verticalCenter; small: true; model: ["分鐘", "小時", "天"]; currentIndex: page.unit === 1440 ? 2 : page.unit === 60 ? 1 : 0; onPicked: (i) => Backend.updateSetting("retention", page.amount * [1, 60, 1440][i]) }
             }
         }
     }
 
-    // 擷取
-    Card {
-        width: parent.width
-        height: b2.height + 44
-        Column {
-            id: b2
-            x: 22; y: 22; width: parent.width - 44; spacing: 4
-
-            SectionTitle {
-                width: parent.width
-                eyebrow: "CAPTURE"
-                title: "擷取內容"
-                desc: "原始數據越多，佔用的空間越大"
-            }
-
-            Pref {
-                width: parent.width
-                title: "保留原始數據"
-                desc: "以原始位元組、不遮蔽、不截斷、不加密寫入本機；本文可能含密碼、Cookie 與權杖，請自行保護。不追溯既有紀錄"
-                icon: "data_object"
-                Toggle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    checked: Backend.settings.captureRaw === true
-                    onToggled: function (v) { Backend.updateSetting("captureRaw", v) }
-                }
-            }
-            Pref {
-                width: parent.width
-                title: "只記錄失敗請求"
-                desc: "降低容量，適合長期觀察"
-                icon: "report"
-                Toggle {
-                    anchors.verticalCenter: parent.verticalCenter
-                    checked: Backend.settings.onlyFailures === true
-                    onToggled: function (v) { Backend.updateSetting("onlyFailures", v) }
-                }
-            }
+    Block {
+        title: "記錄哪些內容"
+        Pref {
+            title: "保留原始數據"; desc: "把請求和回應原封不動存下來。裡面可能有密碼、Cookie 和權杖，請自己保管好；打開之前的紀錄不會補上"; icon: "data_object"
+            Toggle { checked: Backend.settings.captureRaw === true; onToggled: (v) => Backend.updateSetting("captureRaw", v) }
+        }
+        Pref {
+            title: "只記失敗的請求"; desc: "比較不佔空間，適合長時間開著"; icon: "report"
+            Toggle { checked: Backend.settings.onlyFailures === true; onToggled: (v) => Backend.updateSetting("onlyFailures", v) }
         }
     }
 
-    // 儲存
-    Card {
-        width: parent.width
-        height: b3.height + 44
-        Column {
-            id: b3
-            x: 22; y: 22; width: parent.width - 44; spacing: 12
-
-            SectionTitle {
-                width: parent.width
-                eyebrow: "STORAGE"
-                title: "儲存與清除"
-                desc: "所有紀錄都保存在本機"
-                Btn {
-                    text: "匯出全部"; icon: "download"; kind: "outlined"; small: true
-                    onClicked: Backend.exportSessions()
-                }
-            }
-
-            Row {
-                width: parent.width; spacing: 16
-                Column {
-                    width: parent.width - 280; spacing: 6
-                    Row {
-                        width: parent.width
-                        Text { text: "目前使用量"; color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro }
-                        FillSpacer {}
-                        Text { text: page.usage() + " / 50 MB"; color: M3.c.onSurface; font.pixelSize: M3.tMicro; font.weight: Font.Bold }
-                    }
-                    ProgressBar {
-                        width: parent.width; thickness: 8
-                        value: Math.min(1, page.usageMb() / 50)
-                        tone: page.usageMb() > 40 ? M3.c.error : M3.c.primary
-                    }
-                    Text {
-                        text: Backend.sessions.length + " 筆工作階段 · " + page.eventCount() + " 個事件 · 保留 " +
-                              Math.max(1, Math.round((Backend.settings.retention || 1440) / 1440)) + " 天"
-                        color: M3.c.onSurfaceVariant; font.pixelSize: M3.tMicro
-                    }
-                }
-                Btn {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: "清除全部紀錄"; icon: "delete_sweep"; kind: "filled"; small: true; danger: true
-                    onClicked: page.confirmClear = true
-                }
-            }
-
-            Rectangle {
-                visible: page.confirmClear
-                width: parent.width; height: 56; radius: M3.rMd
-                color: M3.c.errorContainer
-                Row {
-                    x: 16; anchors.verticalCenter: parent.verticalCenter; spacing: 10
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "warning"; size: 18; fill: 1; color: M3.c.onErrorContainer }
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "確定要清除全部 " + Backend.sessions.length + " 筆紀錄嗎？"
-                        color: M3.c.onErrorContainer; font.pixelSize: M3.tLabel
-                    }
-                }
-                Row {
-                    anchors.right: parent.right; anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 6
-                    Btn { text: "取消"; kind: "text"; small: true; onClicked: page.confirmClear = false }
-                    Btn {
-                        text: "確認清除"; icon: "delete_sweep"; danger: true; small: true
-                        onClicked: { Backend.clearSessions(); page.confirmClear = false }
-                    }
-                }
-            }
-
-            Text {
-                text: "路徑：" + Backend.exportDir
-                color: M3.c.onSurfaceVariant; font.pixelSize: 9; font.family: M3.mono
-            }
+    Block {
+        title: "用掉的空間"
+        desc: Backend.sessions.length + " 筆紀錄，" + page.events + " 個事件"
+        actions: [
+            Btn { text: "匯出全部"; icon: "download"; kind: "outlined"; enabled: Backend.sessions.length > 0; onClicked: Backend.exportSessions() },
+            Btn { text: "清除全部"; icon: "delete_sweep"; kind: "tonal"; danger: true; enabled: Backend.sessions.length > 0; onClicked: clearDlg.open() }
+        ]
+        Item { width: 1; height: 10 }
+        Tube { width: parent.width; height: 18; value: page.megabytes / 50 }
+        Item {
+            width: parent.width; height: 26
+            Text { anchors.verticalCenter: parent.verticalCenter; text: Backend.networkSize; color: M3.ink; font.pixelSize: M3.tBody; font.weight: Font.Bold }
+            Text { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: page.megabytes > 50 ? "超過 50 MB 了，可以清一次" : "滿了代表用到 50 MB，沒有硬性上限"; color: page.megabytes > 50 ? M3.c.error : M3.dim; font.pixelSize: M3.tLabel }
         }
+        Text { width: parent.width; elide: Text.ElideMiddle; text: "匯出的檔案放在 " + Backend.exportDir; color: M3.dim; font.pixelSize: M3.tLabel }
     }
 
-    function usageMb() {
-        var bytes = 0
-        for (var i = 0; i < Backend.sessions.length; i++) bytes += Backend.sessions[i].bytes || 0
-        return bytes / 1048576
-    }
-    function usage() { return usageMb().toFixed(1) + " MB" }
-    function eventCount() {
-        var n = 0
-        for (var i = 0; i < Backend.sessions.length; i++) n += Backend.sessions[i].events.length
-        return n
+    Dialog {
+        id: clearDlg
+        title: "清除全部紀錄？"; icon: "delete_sweep"; preferredWidth: 460
+        subtitle: "共 " + Backend.sessions.length + " 筆，清掉之後沒辦法復原。"
+        Row {
+            width: parent.width; spacing: 8
+            Btn { text: "取消"; kind: "text"; onClicked: clearDlg.close() }
+            FillSpacer {}
+            Btn { text: "清除全部"; icon: "delete_sweep"; danger: true; onClicked: { Backend.clearSessions(); clearDlg.close() } }
+        }
     }
 }

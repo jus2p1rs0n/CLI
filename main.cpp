@@ -1,11 +1,16 @@
 // coolqml-rs — 桌面 host：純 C++ + Qt QML/WebEngine，完全不載入 Python 作為 UI。
 // 載入 coolqml-rs 自己的 qml/Main.qml；終端用 xterm.js + QWebEngineView。
+#include <algorithm>
+#include <future>
+#include <QQmlComponent>
 #include "deskpet.h"
+#include "shell.h"
 #include "appupdater.h"
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QWindow>
 #include <memory>
+#include <vector>
 #include "window_host.h"
 #include <QProcess>
 #include <QQuickItem>
@@ -31,6 +36,10 @@
 #include "qml_pty_bridge.h"
 #include "paths.h"
 #include <QElapsedTimer>
+#include <QFontDatabase>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 // 除錯 log（寫入 host.log）；重載 const char* 避免與 C math logf(float) 混淆
 static QElapsedTimer g_up;
@@ -105,6 +114,18 @@ private:
     QImage m_image;
 };
 
+// 切換介面版本時由舊的那一份開出來（--after <pid>）：等它完全結束再開始
+static void waitForPrevious(const QStringList &args) {
+    const int at = args.indexOf(QStringLiteral("--after"));
+    if (at < 0) return;
+#ifdef Q_OS_WIN
+    if (HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, args.value(at + 1).toUInt())) {
+        WaitForSingleObject(p, 15000);
+        CloseHandle(p);
+    }
+#endif
+}
+
 int main(int argc, char *argv[])
 {
     // 工作目錄不可依賴啟動方式：從 C:\Windows\System32 啟動（捷徑、搜尋列等）時，QtWebEngine 建立第一個
@@ -125,6 +146,7 @@ int main(int argc, char *argv[])
     if (!qEnvironmentVariable("COOL_QML_LOG").isEmpty())
         qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &msg) { logf("MSG: " + msg); });
     logf("MAIN enter");
+    waitForPrevious(app.arguments());
     // 只開一份：已經在跑（可能收在系統匣）就把它叫出來。名稱依資料夾區分，測試不會打到正式的那一份
     QLocalServer instance;
     if (qEnvironmentVariableIsEmpty("COOL_PROBE") && qEnvironmentVariableIsEmpty("COOL_SHOT") && qEnvironmentVariableIsEmpty("COOL_AUTOTEST")) {
@@ -145,6 +167,8 @@ int main(int argc, char *argv[])
         heartbeat->start();
     }
     logf("app constructed");
+    // 讀系統字型清單要將近一秒，先在背景做；這段時間主執行緒正好在編譯介面
+    std::future<void> fontList = std::async(std::launch::async, [] { QFontDatabase::families(); });
     app.setApplicationName("coolqml");
     logf("Backend ctor begin");
     Backend *backend = new Backend(&app);
@@ -306,6 +330,10 @@ int main(int argc, char *argv[])
     qmlRegisterSingletonInstance<AppUpdater>("Cool", 1, 0, "Updater", updater);
     qmlRegisterType<AvatarView>("Cool", 1, 0, "AvatarView");
     qmlRegisterType<WindowHost>("Cool", 1, 0, "WindowHost");
+    qmlRegisterType<PetView>("Cool", 1, 0, "PetView");
+    PetView::init(backend, rootDirPath());
+    auto *shell = new Shell(backend, rootDirPath(), &app);
+    qmlRegisterSingletonInstance<Shell>("Cool", 1, 0, "Shell", shell);
     // TerminalView 已改用 xterm.js (WebEngineView)，不再註冊 QPainter 版
 
     // 每個終端分頁的 ConPTY + WebChannel 由 Backend 建立與管理；
@@ -314,10 +342,30 @@ int main(int argc, char *argv[])
 
     engine.addImportPath(QDir(rootDirPath()).filePath(QStringLiteral("qml")));
     engine.addImportPath(QStringLiteral("C:/Qt/6.9.3/msvc2022_64/qml"));
-    QString qmlFile = QDir(rootDirPath()).filePath(QStringLiteral("qml/Main.qml"));
-    if (!qEnvironmentVariable("COOL_PROBE").isEmpty())
-        qmlFile = QDir(rootDirPath()).filePath(QStringLiteral("probe.qml"));
-    const QUrl url = QUrl::fromLocalFile(qmlFile);
+    // 介面版本：新版載入失敗時自動換成舊版，程式不會因此打不開
+    const QString chosenUi = Shell::chosen(backend, app.arguments());
+    QStringList order{ chosenUi };
+    for (const auto &v : Shell::all()) if (!order.contains(QLatin1String(v.id))) order << QString::fromLatin1(v.id);
+    QUrl uiUrl;
+    auto loadUi = [&](const QString &id) {
+        QString file = QDir(rootDirPath()).filePath(Shell::fileOf(id));
+        if (id == QLatin1String("liquid") && qEnvironmentVariableIsSet("COOL_UI_FILE"))       // 開發用
+            file = QDir(rootDirPath()).filePath(qEnvironmentVariable("COOL_UI_FILE"));
+        if (!QFileInfo::exists(file)) { logf("ui missing: " + file); return false; }
+        const QUrl url = QUrl::fromLocalFile(file);
+        const QQmlComponent compiled(&engine, url);
+        fontList.wait();
+        if (id == QLatin1String("liquid")) {
+            const QDir fonts(QFileInfo(file).dir().filePath(QStringLiteral("fonts")));
+            for (const QString &f : fonts.entryList({ QStringLiteral("*.ttf") })) QFontDatabase::addApplicationFont(fonts.filePath(f));
+            QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
+        }
+        backend->useRoundFont(id == QLatin1String("liquid"));
+        shell->setUi(id);
+        logf("ui " + id + " -> " + file);
+        engine.load(uiUrl = url);
+        return !engine.rootObjects().isEmpty();
+    };
     logf("start, importPaths=" + engine.importPathList().join(";"));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app,
                      []() { logf("objectCreationFailed"); }, Qt::QueuedConnection);
@@ -326,8 +374,12 @@ int main(int argc, char *argv[])
                          for (const auto &e : errs) logf("QML warn: " + e.toString());
                      });
     logf("engine.load begin");
-    engine.load(url);
+    for (const QString &id : std::as_const(order)) if (loadUi(id)) break;
     logf("engine.load end");
+    if (shell->ui() != chosenUi && !engine.rootObjects().isEmpty())
+        QTimer::singleShot(1500, engine.rootObjects().first(), [root = engine.rootObjects().first()] {
+            QMetaObject::invokeMethod(root, "toast", Q_ARG(QVariant, QVariant(QStringLiteral("選擇的介面版本載入失敗，先用另一版開啟"))));
+        });
     if (!qEnvironmentVariable("COOL_STALL_LOG").isEmpty() && !engine.rootObjects().isEmpty()) {
         // 畫面更新率：每秒記錄一次（拖曳、抽屜動畫時掉幀就是「卡」）
         if (auto *w = qobject_cast<QQuickWindow *>(engine.rootObjects().first())) {
@@ -343,6 +395,12 @@ int main(int argc, char *argv[])
     if (engine.rootObjects().isEmpty()) {
         return -1;
     }
+    // 其他頁面先在背景編譯好，第一次點過去才不會頓一下（介面自己把清單列在 preload）
+    std::vector<std::unique_ptr<QQmlComponent>> warm;
+    QTimer::singleShot(1500, &app, [&engine, &warm, uiUrl] {
+        for (const QString &f : engine.rootObjects().first()->property("preload").toStringList())
+            warm.push_back(std::make_unique<QQmlComponent>(&engine, uiUrl.resolved(QUrl(f)), QQmlComponent::Asynchronous));
+    });
     // 桌面寵物與系統匣（截圖／自動測試模式不建立，除非 COOL_PET 指定）
     std::unique_ptr<DeskPet> pet;
     const bool testing = !qEnvironmentVariable("COOL_SHOT").isEmpty() || !qEnvironmentVariable("COOL_AUTOTEST").isEmpty();
@@ -523,6 +581,11 @@ int main(int argc, char *argv[])
         });
     }
     logf("exec");
-    return app.exec();
+    const int code = app.exec();
+    // 頁面編譯到一半就拆掉引擎會當掉：剛打開就關閉時，等它編完再收
+    QElapsedTimer wait; wait.start();
+    while (wait.elapsed() < 8000 && std::any_of(warm.cbegin(), warm.cend(), [](const auto &c) { return c->isLoading(); }))
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 30);
+    return code;
 }
 #include "main.moc"
