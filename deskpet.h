@@ -102,6 +102,7 @@ protected:
 
     friend class PetDash;
     friend class PetGame;
+    friend class GameField;
     friend class PetMenu;
 private:
     enum class Mode { Idle, Walk, Sit, Sleep, Happy, Grab, Fall, Dizzy };

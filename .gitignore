@@ -5,6 +5,7 @@ dist/
 /desktop/
 build/
 build-main/
+build-test/
 release/
 debug/
 *.obj

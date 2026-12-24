@@ -1974,6 +1974,7 @@ void PetDash::pagePet() {
 void PetDash::pageHelp() {
     const struct { const char *h, *t; } tips[] = {
         { "跟寵物互動", "按住可以抓起來，甩出去會飛；點一下彈出這個儀表板；按右鍵有完整選單。" },
+        { "小遊戲", "投籃、足球、羽球都用上下左右玩。按 Ctrl + Alt + G 開始，Esc 結束。" },
         { "首頁", "最上面是現在該處理的事；下面是本月時數、目前帳號、進行中的工作、專注鐘。點區塊會進入對應的袖珍頁。" },
         { "報表", "每個月的時數、門檻紅線與影片比例，數字與 cool -t 完全一致，可匯出 TXT／CSV／JSON。" },
         { "帳號", "切換、檢查登入是否有效、用已保存的密碼背景重新登入、新增與刪除（刪除要點兩次）。" },
@@ -2040,7 +2041,10 @@ void PetDash::pageGames() {
         button(QRect(kPad, m_y, kInner, 30), QStringLiteral("結束這一局"), [g] { g->stop(); });
         m_y += 38;
     } else {
-        m_y += text(QStringLiteral("單人 60 秒。把寵物抓起來，快速拖一下再放開，把牠甩出去：投籃進框 +2（遠投 +3）、足球進球門 +1、羽球過網 +1（來回連擊加分）。"), kPad, kInner, 12, kMuted);
+        m_y += text(QStringLiteral("一局 60 秒，用上下左右玩，不用滑鼠。"), kPad, kInner, 12, kMuted);
+        for (const char *t : { "投籃：按住 ↑ 集氣，放開投出，空中按 ↓ 下扣", "足球：↑ 踢高球，↓ 踢低球，看守門員跳不跳", "羽球：↑ 高遠球，↓ 殺球，按著 ←→ 控制落點" })
+            m_y += text(QString::fromUtf8(t), kPad, kInner, 12, kMuted);
+        if (g->hasHotkey()) m_y += text(QStringLiteral("在任何地方按 Ctrl + Alt + G 就能開始。"), kPad, kInner, 12, kInk);
         m_y += 6;
         const int bw = (kInner - 12) / 3;
         int i = 0;

@@ -435,10 +435,9 @@ void DeskPet::tick() {
                 if (!QApplication::screenAt(beyond)) { m_dir = -m_dir; m_pos.rx() += m_dir * step * 2; }
             }
         }
-        if (!dash && !m_game->active() && m_clock.elapsed() > m_modeUntil) chooseNext();   // 遊戲中寵物不亂跑
+        if (!dash && m_clock.elapsed() > m_modeUntil) chooseNext();
     }
     move(m_pos.toPoint());
-    m_game->step();
     if (m_dash->isVisible()) m_dash->follow();
     if (m_bubble.isVisible()) m_bubble.follow(QPoint(x() + width() / 2, y()));
     update();
@@ -862,9 +861,11 @@ void DeskPet::buildMenu() {
         mark(game->menuAction(), "sports_basketball", "遊戲", "more", m_game->active() ? QStringLiteral("進行中") : QStringLiteral("%1 分").arg(m_game->points()));
         for (auto s : { PetGame::Sport::Basket, PetGame::Sport::Soccer, PetGame::Sport::Badminton })
             add(game, QStringLiteral("%1（60 秒）").arg(PetGame::sportName(s)), [this, s] { m_game->start(s); });
+        if (m_game->active()) add(game, QStringLiteral("回到這一局"), [this] { m_game->summon(); });
         if (m_game->active()) add(game, QStringLiteral("結束這一局"), [this] { m_game->stop(); });
         game->addSeparator();
         panel(add(game, QStringLiteral("多人連線…"), [this] { m_dash->popup(PetDash::Page::Games); }));
+        if (m_game->hasHotkey()) game->addAction(QStringLiteral("快捷鍵：Ctrl + Alt + G"))->setEnabled(false);
         game->addAction(QStringLiteral("累積積分：%1").arg(m_game->points()))->setEnabled(false);
     }
     QMenu *focus = m_menu->addMenu(m_focusUntil.isValid()
