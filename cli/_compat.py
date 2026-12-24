@@ -38,11 +38,16 @@ getpass.getpass = _stdin_aware_getpass
 # 新電腦常見錯誤 CERTIFICATE_VERIFY_FAILED：Python 只認 Windows 憑證庫裡「已經下載過」的根憑證，
 # 而 Windows 是用到才下載（瀏覽器登入不會觸發），所以 cool -l 成功、cool -t 卻連不上。
 # 這裡在照常驗證的前提下，額外信任 coolenglish 所用的 TWCA 根憑證；urllib 的 HTTPS 連線都走這裡。
+#
+# 另一種 CERTIFICATE_VERIFY_FAILED 是「Missing Subject Key Identifier」：Python 3.13 起預設多開 VERIFY_X509_STRICT，
+# 而 coolenglish 的憑證少了這個欄位。只關掉這項格式檢查（等於 Python 3.12 的預設）；
+# 簽發者、網域、有效期限仍然照常驗證，不要改成 CERT_NONE。
 _EXTRA_CA = Path(__file__).resolve().parent / "certs" / "twca.pem"
 
 
 def _https_context(*args, **kwargs):
     context = ssl.create_default_context(*args, **kwargs)
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
     try:
         text = _EXTRA_CA.read_text(encoding="utf-8")        # 用內容而不是路徑載入，中文資料夾也沒問題
         for block in text.split("-----BEGIN CERTIFICATE-----")[1:]:
