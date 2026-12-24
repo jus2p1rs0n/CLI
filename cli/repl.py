@@ -36,7 +36,7 @@ def _prompt() -> str:
 PROMPT = f"{CYAN}cool>{RESET} "                 # 預設值（舊程式碼還會引用）
 HISTORY_FILE = _BASE / ".cool_history"
 
-_SLASH_WORDS = r"clear|cls|c|passwd|pwd|exit|quit|q|help|h|IG|INEEDLINK|logo|story|pet|set|focus|doctor|update"
+_SLASH_WORDS = r"clear|cls|c|passwd|pwd|exit|quit|q|help|h|IG|INEEDLINK|logo|story|pet|set|focus|doctor|update|changelog"
 
 # `| /timer 5` 當成 `> /timer 5`（容錯：使用者常把修飾符接在 | 後面）
 # 例外：後面接著 -h / --help 時是在查說明（`/clear | /at -h | /show -h`），仍然當成串接
@@ -161,7 +161,7 @@ def _run_with_groups(mgr, seg: str, groups: list[str]):
     return True
 
 
-_SLASH_NAMES = ("clear", "cls", "c", "passwd", "pwd", "exit", "quit", "q", "help", "h", "IG", "INEEDLINK", "logo", "story", "pet", "set", "focus", "doctor", "update")
+_SLASH_NAMES = ("clear", "cls", "c", "passwd", "pwd", "exit", "quit", "q", "help", "h", "IG", "INEEDLINK", "logo", "story", "pet", "set", "focus", "doctor", "update", "changelog")
 
 
 def _run_slash(mgr: AccountManager, seg: str):
@@ -210,6 +210,9 @@ def _slash_core(mgr: AccountManager, seg: str):
     if cmd.lower() == "update":
         from .updater import run_update
         return run_update(args)
+    if cmd.lower() == "changelog":
+        from .changelog import show
+        return show(args)
     if cmd.lower() == "pet":
         return run_pet(args)
     if not args and cmd.lower() == "logo":
@@ -248,7 +251,7 @@ def _slash_core(mgr: AccountManager, seg: str):
         return False
     hint = suggest(cmd, _SLASH_NAMES)
     extra = f"，你是不是要 /{hint}？" if hint else ""
-    note("WARN", f"未知 slash 指令：{raw}（可用 /clear /passwd /exit /help /logo /story /pet /set /focus /doctor /update{extra}）")
+    note("WARN", f"未知 slash 指令：{raw}（可用 /clear /passwd /exit /help /logo /story /pet /set /focus /doctor /update /changelog{extra}）")
     return False
 
 
@@ -343,10 +346,10 @@ def run_line(mgr: AccountManager, line: str):
 def _update_hint():
     """開頭提示：只讀上次的檢查結果；順便在背景刷新（6 小時一次），不擋住畫面。"""
     try:
-        from . import updater
-        msg = updater.cached_notice()
-        if msg:
-            note("INFO", msg)
+        from . import changelog, updater
+        for msg in (changelog.notice(), updater.cached_notice()):
+            if msg:
+                note("INFO", msg)
         if _settings.get("update.check", True):
             import threading
             def refresh():

@@ -167,6 +167,25 @@ def check(force: bool = False) -> dict:
     return res
 
 
+def _qt_version() -> str:
+    """已安裝的 Qt 執行環境版本；沒有桌面程式或讀不到就回傳空字串。"""
+    dll = ROOT / "app" / "Qt6Core.dll"
+    if os.name != "nt" or not dll.is_file():
+        return ""
+    try:
+        import ctypes
+        api = ctypes.WinDLL("version")
+        size = api.GetFileVersionInfoSizeW(str(dll), None)
+        buf = ctypes.create_string_buffer(size)
+        ptr, n = ctypes.c_void_p(), ctypes.c_uint()
+        if not size or not api.GetFileVersionInfoW(str(dll), 0, size, buf) or not api.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(n)):
+            return ""
+        info = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_uint32))
+        return f"{info[2] >> 16}.{info[2] & 0xFFFF}.{info[3] >> 16}"
+    except Exception:
+        return ""
+
+
 def cached_notice() -> str:
     """命令列開頭提示用：只讀快取，不連網。"""
     try:
@@ -276,11 +295,15 @@ def _extract(zpath: Path, dest: Path, version: str) -> int:
     man = dest / "manifest.json"
     if man.is_file():
         try:
-            v = str(json.loads(man.read_text(encoding="utf-8")).get("version", ""))
+            data = json.loads(man.read_text(encoding="utf-8"))
+            v, need = str(data.get("version", "")), str(data.get("qt", ""))
         except Exception:
-            v = ""
+            v = need = ""
         if v and v.lstrip("vV") != version:
             raise UpdateError("更新檔內的版本與 Release 標示不一致，已拒絕。")
+        have = _qt_version()                                     # 小更新包不含 Qt；太舊的話換了執行檔會打不開
+        if need and have and _ver(have) < _ver(need):
+            raise UpdateError(f"這一版需要新的執行環境（Qt {need}，目前是 {have}），請到專案首頁重新下載 ZIP。你的帳號和設定會留著。")
     if count == 0:
         raise UpdateError("更新檔裡沒有可套用的檔案。")
     return count
@@ -356,7 +379,11 @@ def apply(pid: int = 0, restart: bool = False) -> dict:
             except Exception:
                 pass
         raise UpdateError(f"更新失敗，已還原成原本的樣子：{e}")
-    (STATE / "last.json").write_text(json.dumps({"from": info.get("from"), "to": info["version"], "at": int(time.time())}), encoding="utf-8")
+    # 需要的 Python 套件變了，換檔不會自動安裝，要提醒使用者
+    req, old = ROOT / "cli" / "requirements.txt", backup / "cli" / "requirements.txt"
+    setup = old.is_file() and req.is_file() and old.read_bytes().split() != req.read_bytes().split()
+    _record(info.get("from") or "", info["version"])
+    (STATE / "last.json").write_text(json.dumps({"from": info.get("from"), "to": info["version"], "at": int(time.time()), "setup": setup}), encoding="utf-8")
     ready.unlink(missing_ok=True)
     shutil.rmtree(staged, ignore_errors=True)
     (STATE / "cache.json").unlink(missing_ok=True)
@@ -365,7 +392,19 @@ def apply(pid: int = 0, restart: bool = False) -> dict:
         if exe.is_file():
             flags = 0x00000008 | 0x00000200 | 0x08000000 if os.name == "nt" else 0   # DETACHED | NEW_PROCESS_GROUP | NO_WINDOW
             subprocess.Popen([str(exe)], cwd=str(exe.parent), creationflags=flags, close_fds=True)
-    return {"version": info["version"], "files": len(files)}
+    return {"version": info["version"], "files": len(files), "from": info.get("from") or "", "setup": setup}
+
+
+def _record(old: str, new: str, undo: bool = False) -> None:
+    """記進這台電腦的更新紀錄。單獨執行與當成套件載入都要能用；記不了也不影響更新。"""
+    try:
+        try:
+            from . import changelog
+        except ImportError:
+            import changelog
+        changelog.record(STATE, old, new, undo)
+    except Exception:
+        pass
 
 
 def _relaunch() -> None:
@@ -379,12 +418,14 @@ def rollback() -> dict:
     backup = STATE / "backup"
     if not backup.is_dir():
         raise UpdateError("沒有可還原的備份。")
-    n = 0
+    n, was = 0, current_version()
     for p in backup.rglob("*"):
         if p.is_file():
             _replace_retry(p, ROOT / p.relative_to(backup).as_posix())
             n += 1
     (STATE / "cache.json").unlink(missing_ok=True)
+    if current_version() != was:
+        _record(was, current_version(), True)
     return {"files": n}
 
 
@@ -443,6 +484,15 @@ def run_update(args: list[str]) -> bool:
         print(f"\n{Y}{e}{R}")
         return False
     print(f"已更新到 v{out['version']}（{out['files']} 個檔案）。請關掉再重新開啟 cool；桌面版請重新開啟應用程式。")
+    if out["setup"]:
+        print(f"{Y}這一版需要新的 Python 套件，請先執行一次 setup-cli.bat（桌面版是 setup-app.bat）。{R}")
+    try:
+        from . import changelog                                  # 內容讀的是剛換好的 changelog.json
+        print()
+        for e in changelog.between(out["from"], out["version"]):
+            changelog._print(e)
+    except Exception:
+        pass
     return True
 
 

@@ -330,6 +330,7 @@ int main(int argc, char *argv[])
     qmlRegisterSingletonInstance<AppUpdater>("Cool", 1, 0, "Updater", updater);
     qmlRegisterType<AvatarView>("Cool", 1, 0, "AvatarView");
     qmlRegisterType<WindowHost>("Cool", 1, 0, "WindowHost");
+    qmlRegisterType<WindowShot>("Cool", 1, 0, "WindowShot");
     qmlRegisterType<PetView>("Cool", 1, 0, "PetView");
     PetView::init(backend, rootDirPath());
     auto *shell = new Shell(backend, rootDirPath(), &app);
@@ -508,7 +509,7 @@ int main(int argc, char *argv[])
                     QTimer::singleShot(3000 + k * 2500, [k]() {
                         const QString exe = qEnvironmentVariable("COOL_TEST_BROWSER", QStringLiteral("msedge"));
                         QProcess::startDetached(exe, QStringList() << QStringLiteral("--user-data-dir=") + QDir::tempPath() + QStringLiteral("/coolqml-embed-test") + QString::number(k)
-                                                                   << QStringLiteral("--no-first-run") << QStringLiteral("--new-window") << QStringLiteral("about:blank"));
+                                                                   << QStringLiteral("--no-first-run") << QStringLiteral("--disable-backgrounding-occluded-windows") << QStringLiteral("--disable-renderer-backgrounding") << QStringLiteral("--new-window") << qEnvironmentVariable("COOL_TEST_URL", "about:blank").arg(k));
                     });
             }
             else if (what == "login")

@@ -40,7 +40,7 @@ if (Test-Path (Join-Path $root 'LICENSE')) { Copy-Item (Join-Path $root 'LICENSE
 if (Test-Path (Join-Path $root 'THIRD_PARTY_NOTICES.md')) { Copy-Item (Join-Path $root 'THIRD_PARTY_NOTICES.md') $out -Force }
 
 # 版本標記：應用程式內更新會用它確認「下載到的更新包」跟 Release 標的是同一版
-[IO.File]::WriteAllText((Join-Path $out 'manifest.json'), (@{ version = $Version } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
+[IO.File]::WriteAllText((Join-Path $out 'manifest.json'), (@{ version = $Version; qt = (Get-Item (Join-Path $app 'Qt6Core.dll')).VersionInfo.ProductVersion -replace '^(\d+\.\d+\.\d+).*', '$1' } | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding $false))
 
 # ── 自我檢查：發佈資料夾裡不該出現的東西 ──
 $bad = Get-ChildItem $out -Recurse -Force | Where-Object {

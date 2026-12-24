@@ -2,13 +2,17 @@
 #include "backend.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcessEnvironment>
 #include <QUrl>
+#include <QVersionNumber>
+#include <algorithm>
 #include <functional>
 #include <memory>
 
@@ -149,6 +153,39 @@ void AppUpdater::openPage()
     if (m_page.startsWith("https://github.com/")) QDesktopServices::openUrl(QUrl(m_page));
 }
 
+// 每一版改了什麼（隨程式附的 changelog.json），加上這台電腦是什麼時候更新到那一版（.update/history.json）
+QVariantList AppUpdater::log()
+{
+    if (!m_log.isEmpty()) return m_log;
+    auto read = [](const QString &path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()) : QJsonDocument();
+    };
+    const QDir state(QDir(projectDir()).filePath(".update"));
+    QHash<QString, qint64> when;
+    // 1.1.1 以前的更新程式只留最後一次（last.json），一併算進來
+    const QJsonObject last = read(state.filePath("last.json")).object();
+    if (last.contains("to")) when.insert(last.value("to").toString(), qint64(last.value("at").toDouble()));
+    for (const auto &v : read(state.filePath("history.json")).array()) {
+        const QJsonObject o = v.toObject();
+        if (!o.value("undo").toBool()) when.insert(o.value("to").toString(), qint64(o.value("at").toDouble()));
+    }
+    const QString cur = m_b->cliVersion();
+    for (const auto &v : read(QDir(m_b->cliDir()).filePath("changelog.json")).array()) {
+        QVariantMap e = v.toObject().toVariantMap();
+        const QString ver = e.value("version").toString();
+        if (ver.isEmpty()) continue;
+        e["current"] = ver == cur;
+        e["when"] = when.value(ver) > 0 ? QDateTime::fromSecsSinceEpoch(when.value(ver)).toString("yyyy-MM-dd HH:mm:ss") : QString();
+        for (const char *k : { "new", "better", "fixed" }) if (!e.contains(k)) e[k] = QVariantList();
+        m_log << e;
+    }
+    std::stable_sort(m_log.begin(), m_log.end(), [](const QVariant &a, const QVariant &b) {
+        return QVersionNumber::fromString(a.toMap().value("version").toString()) > QVersionNumber::fromString(b.toMap().value("version").toString());
+    });
+    return m_log;
+}
+
 // 上次更新的結果：成功就說一聲，失敗就顯示原因（那一次更新是在本程式已經結束後進行的，所以只能事後告知）
 void AppUpdater::startupReport()
 {
@@ -165,10 +202,15 @@ void AppUpdater::startupReport()
         QJsonObject o = QJsonDocument::fromJson(lf.readAll()).object();
         lf.close();
         if (!o.value("seen").toBool() && !o.value("to").toString().isEmpty()) {
-            const QString to = o.value("to").toString();
+            const QString to = o.value("to").toString(), from = o.value("from").toString();
+            const bool setup = o.value("setup").toBool();
             o["seen"] = true;
             if (lf.open(QIODevice::WriteOnly | QIODevice::Truncate)) { lf.write(QJsonDocument(o).toJson(QJsonDocument::Compact)); lf.close(); }
-            QTimer::singleShot(3000, this, [this, to] { emit toast(QStringLiteral("已更新到 v") + to); });
+            QTimer::singleShot(3000, this, [this, from, to, setup] {
+                if (receivers(SIGNAL(updated(QString, QString))) > 0) emit updated(from, to);      // 新介面會列出改了什麼
+                else emit toast(QStringLiteral("已更新到 v") + to);
+                if (setup) emit toast(QStringLiteral("這一版需要新的 Python 套件，請執行一次 setup-app.bat"));
+            });
         }
     }
 }

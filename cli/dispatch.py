@@ -48,7 +48,7 @@ _ALIASES: dict[str, tuple[str, str]] = {
 # 說明查詢：cool -h /timer、cool /timer -h 都能看到對應說明
 _HELP_WORDS = {"/show": "show", "/timer": "timer", "/for": "timer", "/delay": "delay", "/at": "at", "/repeat": "repeat",
                "/clear": "clear", "/cls": "clear", "/exit": "exit", "/quit": "exit", "/q": "exit",
-               "/passwd": "passwd", "/pwd": "passwd", "/ig": "ig", "/ineedlink": "ineedlink", "/logo": "logo", "/story": "story", "/pet": "pet", "/set": "set", "/focus": "focus", "/doctor": "doctor", "/update": "update",
+               "/passwd": "passwd", "/pwd": "passwd", "/ig": "ig", "/ineedlink": "ineedlink", "/logo": "logo", "/story": "story", "/pet": "pet", "/set": "set", "/focus": "focus", "/doctor": "doctor", "/update": "update", "/changelog": "changelog",
                "&&": "chain", "|": "chain", ";": "chain", "sudo": "sudo", ">": "mod", "group": "group", "()": "group"}
 # slash 指令（不帶 / 的名稱）→ 說明鍵；repl 的 /xxx -h 與 cool /xxx -h 共用
 SLASH_HELP = {k[1:]: v for k, v in _HELP_WORDS.items() if k.startswith("/")}
@@ -153,6 +153,9 @@ def dispatch(mgr, words: list[str]) -> bool:
     if raw.lower() == "/update":
         from .updater import run_update
         return run_update(rest)
+    if raw.lower() == "/changelog":
+        from .changelog import show
+        return show(rest)
     if raw.lower() == "/pet":
         return run_pet(rest)
 

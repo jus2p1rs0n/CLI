@@ -87,6 +87,7 @@ var all = [
     {"t": "用掉的空間", "d": "", "s": "network", "i": "tune"},
     {"t": "更新", "d": "", "s": "privacy", "i": "tune"},
     {"t": "啟動時檢查有沒有新版", "d": "", "s": "privacy", "i": "autorenew"},
+    {"t": "更新紀錄", "d": "每一版改了什麼，以及你是什麼時候更新的", "s": "privacy", "i": "tune"},
     {"t": "登入資料", "d": "", "s": "privacy", "i": "tune"},
     {"t": "密碼加密保存", "d": "", "s": "privacy", "i": "enhanced_encryption"},
     {"t": "Cookie 存在哪裡", "d": "只放在你的個人資料夾，不會跟著程式一起被分享出去", "s": "privacy", "i": "cookie"},

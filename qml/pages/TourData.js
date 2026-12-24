@@ -195,7 +195,7 @@ var chapters = [
       "/delay 過多久開始　/at 指定時刻　/timer 最多開多久",
       "/repeat 重複次數　/show 顯示瀏覽器　/clear 清畫面　/exit 離開" ] },
     { h: "斜線指令", items: [
-      "/story 製作故事與功能介紹　/set 設定　/pet 小寵物　/focus 專注鐘　/doctor 環境診斷　/logo" ] } ] },
+      "/story 製作故事與功能介紹　/set 設定　/pet 小寵物　/focus 專注鐘　/doctor 環境診斷　/update 更新　/changelog 更新紀錄　/logo" ] } ] },
 { t: "小寵物與專注鐘", icon: "pets", page: -1,
   lead: "學習之餘的陪伴。在終端機裡使用。",
   sections: [

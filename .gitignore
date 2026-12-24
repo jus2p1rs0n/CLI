@@ -44,6 +44,7 @@ autotest.out
 *-shot*.png
 *.dmp
 __pycache__/
+.update/
 *.pyc
 .cool_history
 

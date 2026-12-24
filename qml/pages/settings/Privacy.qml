@@ -49,6 +49,44 @@ Column {
     }
 
     Block {
+        id: logBlock
+        title: "更新紀錄"
+        desc: "每一版改了什麼，以及你是什麼時候更新的"
+        property int openAt: 0                         // 展開的是第幾個，-1 = 全部收起
+        Repeater {
+            model: Updater.log
+            Column {
+                id: ver
+                required property var modelData
+                required property int index
+                readonly property bool unfolded: logBlock.openAt === index
+                width: parent.width
+                Item {
+                    width: parent.width; height: 62
+                    Rectangle { x: -12; width: parent.width + 24; height: parent.height; radius: M3.rMd; color: M3.wash; opacity: rowHit.containsMouse ? 0.7 : 0; Behavior on opacity { NumberAnimation { duration: M3.dShort } } }
+                    Text { id: num; width: 74; anchors.verticalCenter: parent.verticalCenter; text: "v" + ver.modelData.version; color: M3.accent; font.pixelSize: M3.tBodyLg; font.weight: Font.Bold }
+                    Column {
+                        anchors.left: num.right; anchors.right: tail.left; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 3
+                        Text { width: parent.width; elide: Text.ElideRight; text: ver.modelData.title || ""; color: M3.ink; font.pixelSize: M3.tBody; font.weight: Font.Bold }
+                        Text { width: parent.width; elide: Text.ElideRight; color: M3.dim; font.pixelSize: M3.tLabel; text: ver.modelData.date + " 發布" + (ver.modelData.when ? "，你在 " + ver.modelData.when + " 更新" : "") }
+                    }
+                    Row {
+                        id: tail
+                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; spacing: 10
+                        Chip { visible: ver.modelData.current; text: "目前版本"; icon: "check_circle"; tone: M3.alpha(M3.c.success, 0.14); onTone: M3.c.success; anchors.verticalCenter: parent.verticalCenter }
+                        Icon { name: "expand_more"; size: 24; color: M3.dim; rotation: ver.unfolded ? 180 : 0; anchors.verticalCenter: parent.verticalCenter; Behavior on rotation { NumberAnimation { duration: M3.dMed; easing.type: Easing.OutCubic } } }
+                    }
+                    MouseArea { id: rowHit; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: logBlock.openAt = ver.unfolded ? -1 : ver.index }
+                }
+                Unfold {
+                    shown: ver.unfolded
+                    Item { width: parent.width; height: detail.height + 24; Changes { id: detail; x: 74; y: 8; width: parent.width - 74; entry: ver.modelData } }
+                }
+            }
+        }
+    }
+
+    Block {
         title: "登入資料"
         Pref { title: "密碼加密保存"; desc: Backend.encryptionStatus + "，只有這台電腦的這個 Windows 帳戶解得開"; icon: "enhanced_encryption"; Chip { text: "已啟用"; icon: "lock"; tone: M3.alpha(M3.c.success, 0.14); onTone: M3.c.success } }
         Pref { title: "Cookie 存在哪裡"; desc: "只放在你的個人資料夾，不會跟著程式一起被分享出去"; icon: "cookie"; Chip { text: "這台電腦"; icon: "folder"; tone: M3.alpha(M3.c.success, 0.14); onTone: M3.c.success } }

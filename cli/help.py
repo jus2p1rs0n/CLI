@@ -30,7 +30,7 @@ HELP_TEXT = f"""{CYAN}cool.py — coolenglish.edu.tw 終端機工具{RESET}
 
   {DIM}在任何指令後加 -h 看詳細說明（含 /clear、/exit、/timer 等 slash 指令），例：cool -g -h、/clear -h{RESET}
   {DIM}例：cool -g > /timer 1:30:00（90 分鐘後自動關閉）  cool -c > /timer 30（最多開 30 秒）{RESET}
-  {DIM}/clear 清空畫面  |  /passwd 設定密碼  |  /logo 動態標誌  |  /story 製作故事  |  /pet 小寵物  |  /set 設定  |  /focus 專注鐘  |  /doctor 環境檢查  |  /update 更新  |  /exit 離開程式{RESET}
+  {DIM}/clear 清空畫面  |  /passwd 設定密碼  |  /logo 動態標誌  |  /story 製作故事  |  /pet 小寵物  |  /set 設定  |  /focus 專注鐘  |  /doctor 環境檢查  |  /update 更新  |  /changelog 更新紀錄  |  /exit 離開程式{RESET}
 """
 
 def _tree_help() -> str:
@@ -483,7 +483,21 @@ CMD_HELP = {
 {YELLOW}範例{RESET}
   {CYAN}/update{RESET}
   {CYAN}/update --check{RESET}
-{YELLOW}相關{RESET}  /doctor 環境檢查｜cool -v 版本""",
+{YELLOW}相關{RESET}  /changelog 更新紀錄｜/doctor 環境檢查｜cool -v 版本""",
+
+    "changelog": f"""{CYAN}/changelog{RESET}  更新紀錄：每一版改了什麼
+{YELLOW}用法{RESET}
+  /changelog           最近兩版改了什麼
+  /changelog all       從第一版到現在
+  /changelog 版本      只看某一版
+  /changelog history   這台電腦每次更新的時間，精確到秒
+{YELLOW}說明{RESET}
+  綠色是新增，藍色是改進，黃色是修正。用 /update 或桌面版按鈕更新過的版本，會寫出你是什麼時候更新的。
+  不需要網路。桌面版在「設定」的「隱私與更新」看同一份紀錄。
+{YELLOW}範例{RESET}
+  {CYAN}/changelog{RESET}
+  {CYAN}/changelog 1.1.0{RESET}
+{YELLOW}相關{RESET}  /update 更新""",
 
     "story": f"""{CYAN}/story{RESET}  製作故事：這個專案是怎麼做出來的
 {YELLOW}用法{RESET}

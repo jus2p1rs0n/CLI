@@ -14,7 +14,9 @@
 
 需要 Windows 10/11、Microsoft Edge 或 Chrome。
 這份 ZIP 就是最新版：桌面程式（`app\coolqml.exe`）、介面和命令列都在裡面。
-[Releases](https://github.com/jus2p1rs0n/CLI/releases) 放的是舊版本。
+每一版改了什麼看 [CHANGELOG.md](CHANGELOG.md)，或在桌面版「設定」的「隱私與更新」、命令列 `/changelog` 查。
+已經安裝的人不用重新下載，按「檢查更新」或輸入 `/update` 就好。
+[Releases](https://github.com/jus2p1rs0n/CLI/releases) 放的是更新檔和舊版本。
 舊的 Python + Electron 版另存在 `legacy-python-electron` 發行版。
 
 ---
@@ -54,6 +56,8 @@ Windows 桌面工作台，用來管理 [coolenglish.edu.tw](https://coolenglish.
 | `native.*` | DPAPI 加解密、Cookie 讀寫 |
 | `color_engine.*` | OKLCH 色彩引擎 |
 | `conpty.*`、`qml_pty_bridge.*` | ConPTY 包裝與 QML 橋接 |
+| `window_host.*` | 接管內嵌的瀏覽器視窗、拍快照；排版與動畫在 `qml/pages/BrowserStage.qml` |
+| `appupdater.*` | 檢查、下載、套用更新與更新紀錄（內容在 `cli/changelog.json`） |
 | `qml/` | 介面（`Main.qml`、`pages/`、`components/`） |
 
 ### 建置

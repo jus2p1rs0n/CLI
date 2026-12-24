@@ -136,6 +136,7 @@ Window {
     Connections {
         target: Updater
         function onToast(text) { win.toast(text) }
+        function onUpdated(from, to) { news.show(to) }
         function onFound(v) { win.toastWith("有新版本 v" + v + "，到「設定、隱私與更新」就能更新", "system_update") }
     }
     Connections {
@@ -203,16 +204,17 @@ Window {
     WindowHost {
         id: winHost
         objectName: "winHost"
+        managed: true                                // 排版、圓角與動畫在 pages/BrowserStage.qml
         readonly property int browserPage: 5
         x: M3.edge; y: M3.top + 50 + M3.gap
         width: stage.width - 2 * M3.edge
         height: win.height - y - M3.bottom
-        active: win.page === browserPage && !win.launcherOpen && !win.locked && !tour.shown && !topBar.menuOpen
+        active: win.page === browserPage && !launcher.visible && !news.visible && !win.locked && !tour.shown && !topBar.menuOpen
         property int lastCount: 0
         onCountChanged: {
             const added = count > lastCount
             lastCount = count
-            if (count > 0) { win.go(browserPage); win.toast("瀏覽器已放進「瀏覽器」頁") }
+            if (added && win.page !== browserPage) { win.go(browserPage); win.toast("瀏覽器已放進「瀏覽器」頁") }
             if (added && !win.visible) win.wantsAttention()
         }
     }
@@ -250,6 +252,30 @@ Window {
 
     // 對話框與指令面板都放在這一層
     Item { id: overlay; anchors.fill: parent; z: 100 }
+    // 更新後第一次打開：列出這次改了什麼
+    Dialog {
+        id: news
+        property var entry: ({})
+        function show(v) {
+            const e = Updater.log.find(function (x) { return x.version === v })
+            if (!e) { win.toast("已更新到 v" + v); return }
+            entry = e
+            open()
+        }
+        parent: overlay
+        title: "已更新到 v" + (entry.version || ""); subtitle: entry.title || ""; icon: "system_update"; preferredWidth: 640
+        Flickable {
+            width: parent.width; height: Math.min(contentHeight, win.height - 300); contentHeight: newsBody.height; clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            Changes { id: newsBody; entry: news.entry }
+        }
+        Row {
+            width: parent.width; spacing: 8
+            Btn { text: "看以前的紀錄"; kind: "text"; onClicked: { news.close(); win.ask(6, "privacy") } }
+            FillSpacer {}
+            Btn { text: "知道了"; onClicked: news.close() }
+        }
+    }
     Launcher {
         id: launcher
         z: 150
