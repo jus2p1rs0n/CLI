@@ -341,7 +341,9 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
 
     engine.addImportPath(QDir(rootDirPath()).filePath(QStringLiteral("qml")));
-    engine.addImportPath(QStringLiteral("C:/Qt/6.9.3/msvc2022_64/qml"));
+    // 先用程式自己附的 Qt 模組；開發時還沒部署過才用 Qt 安裝資料夾裡的
+    const QString bundled = QCoreApplication::applicationDirPath() + QStringLiteral("/qml");
+    engine.addImportPath(QDir(bundled).exists() ? bundled : QStringLiteral("C:/Qt/6.9.3/msvc2022_64/qml"));
     // 介面版本：新版載入失敗時自動換成舊版，程式不會因此打不開
     const QString chosenUi = Shell::chosen(backend, app.arguments());
     QStringList order{ chosenUi };
