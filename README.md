@@ -10,10 +10,11 @@
 | 檔案 | 做什麼 |
 | --- | --- |
 | `setup-cli.bat` | 命令列版：沒有 Python 就安裝、裝套件、檢查瀏覽器，然後開啟 `cool.py` |
-| `setup-app.bat` | 桌面版：上面的環境，再從 Releases 下載桌面程式到 `desktop\`、補裝 VC++ 執行階段，然後開啟 |
+| `setup-app.bat` | 桌面版：上面的環境，第一次會下載 Qt 執行環境（約 168 MB，只需一次）、補裝 VC++ 執行階段，然後開啟 |
 
 需要 Windows 10/11、Microsoft Edge 或 Chrome。
-桌面版下載的是最新的[發行版](https://github.com/jus2p1rs0n/CLI/releases/latest)。
+這份 ZIP 就是最新版：桌面程式（`app\coolqml.exe`）、介面和命令列都在裡面。
+[Releases](https://github.com/jus2p1rs0n/CLI/releases) 放的是舊版本。
 舊的 Python + Electron 版另存在 `legacy-python-electron` 發行版。
 
 ---

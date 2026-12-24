@@ -1,6 +1,6 @@
 ﻿# Cool 一鍵安裝並啟動。兩個入口：
 #   setup-cli.bat → -Mode cli：Python（沒有就安裝）→ Python 套件 → 瀏覽器 → 開啟命令列版 cool.py
-#   setup-app.bat → -Mode app：同上的環境，再補齊桌面程式（沒有 exe 就從 GitHub 下載、缺 VC++ 執行階段就安裝）→ 開啟 coolqml.exe
+#   setup-app.bat → -Mode app：同上的環境，再補齊桌面程式的執行環境（第一次會下載、缺 VC++ 執行階段就安裝）→ 開啟 coolqml.exe
 # -DryRun：只檢查、列出會做的事，不安裝、不下載、不啟動。
 param([ValidateSet('cli', 'app')][string]$Mode = 'cli', [switch]$DryRun)
 $ErrorActionPreference = 'Stop'
@@ -30,9 +30,20 @@ function Find-Python {
     return $null
 }
 
-# 原始碼下載沒有 exe：抓最新發行版的 zip，整包放到 desktop\。
-# exe 一定要配同一版的 qml；拿舊 exe 配這份較新的原始碼會一開就閃退。
-function Get-DesktopApp {
+# 桌面程式（app\coolqml.exe）、介面和命令列都在這份下載裡，永遠是最新的。
+# 只有 Qt 執行環境太大放不進來（單檔超過 GitHub 的 100 MB 上限），第一次從 v1.0.0 發行版補進 app\；已經有的檔案不會被蓋掉。
+$RuntimeUrl = 'https://github.com/jus2p1rs0n/CLI/releases/download/v1.0.0/Cool-Desktop-win64-v1.0.0.zip'
+$RuntimeSha = '0C077C4D564DC90B98DACC112BF0793743CE8287B1E7E7E5D3329CEF20600B7C'
+function Test-Runtime($dir) { (Test-Path (Join-Path $dir 'Qt6Core.dll')) -and (Test-Path (Join-Path $dir 'Qt6WebEngineCore.dll')) }
+function Copy-Runtime($from, $to) {
+    # /XC /XN /XO：目的地已經有的檔案一律保留。Qt6Core.dll 最後才放，中途斷掉的話下次會重來
+    robocopy $from $to /E /XC /XN /XO /XF coolqml.exe Qt6Core.dll /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "複製執行環境失敗（robocopy $LASTEXITCODE），請確認磁碟空間後再執行一次。" }
+    Copy-Item (Join-Path $from 'Qt6Core.dll') $to -Force
+}
+function Get-Runtime($app) {
+    $old = Join-Path $root 'desktop\app'                       # 之前的安裝方式留下的，直接拿來用，不必重新下載
+    if (Test-Runtime $old) { Say '沿用之前下載的執行環境…' Cyan; Copy-Runtime $old $app; return }
     $zip = $env:COOL_SETUP_APP_ZIP                             # 測試用：改用本機的發行 zip
     $tmp = Join-Path $env:TEMP ('cool-app-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -40,20 +51,19 @@ function Get-DesktopApp {
         if (-not $zip) {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             $ProgressPreference = 'SilentlyContinue'
-            $rel = Invoke-RestMethod 'https://api.github.com/repos/jus2p1rs0n/CLI/releases/latest' -Headers @{ 'User-Agent' = 'cool-setup' }
-            $asset = $rel.assets | Where-Object { $_.name -like 'Cool-Desktop-win64-*.zip' } | Select-Object -First 1
-            if (-not $asset) { throw '最新發行版裡沒有桌面程式的 zip。' }
-            Say "下載桌面程式 $($asset.name)（約 $([math]::Round($asset.size / 1MB)) MB），請稍候…" Cyan
-            $zip = Join-Path $tmp $asset.name
-            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing
-            if ($asset.digest -like 'sha256:*' -and (Get-FileHash $zip -Algorithm SHA256).Hash -ne $asset.digest.Substring(7)) { throw '下載的檔案雜湊值不符，請再執行一次。' }
+            Say '第一次使用，下載執行環境（約 168 MB，只需要一次），請稍候…' Cyan
+            $zip = Join-Path $tmp 'runtime.zip'
+            Invoke-WebRequest -Uri $RuntimeUrl -OutFile $zip -UseBasicParsing
         }
+        $fs = [IO.File]::OpenRead($zip)                          # 不用 Get-FileHash：從 PowerShell 7 呼叫時會找不到
+        try { $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($fs)) -replace '-' } finally { $fs.Dispose() }
+        if ($sha -ne $RuntimeSha) { throw '下載的檔案雜湊值不符，請再執行一次。' }
         Say '解壓縮中…' Cyan
         Add-Type -AssemblyName System.IO.Compression.FileSystem      # 不用 Expand-Archive：從 PowerShell 7 呼叫時會載到不相容的模組
         [IO.Compression.ZipFile]::ExtractToDirectory($zip, (Join-Path $tmp 'x'))
-        $exe = Get-ChildItem (Join-Path $tmp 'x') -Recurse -Filter coolqml.exe | Select-Object -First 1
-        if (-not $exe) { throw 'zip 裡找不到 coolqml.exe。' }
-        Move-Item $exe.Directory.Parent.FullName (Join-Path $root 'desktop')
+        $core = Get-ChildItem (Join-Path $tmp 'x') -Recurse -Filter Qt6Core.dll | Select-Object -First 1
+        if (-not $core) { throw 'zip 裡找不到執行環境。' }
+        Copy-Runtime $core.Directory.FullName $app
     } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
@@ -141,14 +151,15 @@ try {
         exit 0
     }
 
-    $find = { @((Join-Path $root 'app\coolqml.exe'), (Join-Path $root 'build-main\coolqml.exe'), (Join-Path $root 'desktop\app\coolqml.exe')) | Where-Object { Test-Path $_ } | Select-Object -First 1 }
-    $app = & $find
-    if (-not $app) {
-        if ($DryRun) { Say '[DryRun] 會從 GitHub Releases 下載桌面程式到 desktop\' Yellow }
-        else { Get-DesktopApp; $app = & $find }
+    $dev = Join-Path $root 'build-main\coolqml.exe'            # 開發者自己編譯的
+    $app = if (Test-Path $dev) { $dev } else { Join-Path $root 'app\coolqml.exe' }
+    if (-not (Test-Path $app)) { throw "找不到 $app，請重新下載並把整個壓縮檔解開後再執行。" }
+    if (-not (Test-Runtime (Split-Path $app))) {
+        if ($DryRun) { Say '[DryRun] 會下載執行環境到 app\' Yellow }
+        else { Get-Runtime (Split-Path $app) }
     }
-    Install-VcRuntime $(if ($app) { Split-Path $app } else { Join-Path $root 'desktop\app' })
-    if ($DryRun) { Say "[DryRun] 會開啟：$(if ($app) { $app } else { 'desktop\app\coolqml.exe' })" Yellow; exit 0 }
+    Install-VcRuntime (Split-Path $app)
+    if ($DryRun) { Say "[DryRun] 會開啟：$app" Yellow; exit 0 }
     Say '開啟 Cool Desktop…' Cyan
     Start-Process $app -WorkingDirectory (Split-Path $app)
     Start-Sleep 2

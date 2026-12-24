@@ -8,4 +8,7 @@ cmake .. -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="C:/Qt/6.9.3/ms
 if errorlevel 1 ( type cmake.log & echo CMAKE FAILED & exit /b 1 )
 ninja 2>&1
 if not %errorlevel%==0 ( echo BUILD FAILED & exit /b 1 )
+rem app\coolqml.exe is what the GitHub ZIP ships: keep it in step with the source
+if not exist ..\app mkdir ..\app
+copy /Y coolqml.exe ..\app\coolqml.exe >nul || ( echo COPY FAILED & exit /b 1 )
 echo BUILD OK
