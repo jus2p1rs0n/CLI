@@ -20,7 +20,7 @@ add_executable(coolqml WIN32
     deskpet.cpp
     petdash.cpp
     petmenu.cpp petshow.cpp
-    petgame.cpp courtsim.cpp
+    petgame.cpp courtsim.cpp arena.cpp arena_ai.cpp arenaview.cpp
     appupdater.cpp
 )
 target_link_libraries(coolqml PRIVATE

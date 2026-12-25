@@ -7,7 +7,6 @@ namespace {
 constexpr double kG = 1500;                     // 寵物與足球的重力
 constexpr double kShuttleG = 900, kShuttleDrag = 0.9;
 constexpr double kRun = 440, kFar = 600;
-constexpr double kLoftDeg = 60;                 // 投籃角度
 constexpr double kRad = 3.14159265358979 / 180;
 }
 
@@ -21,7 +20,6 @@ void CourtSim::reset(Sport s, quint32 seed) {
     sport = s;
     m_rng = seed;
     pet = { s == Sport::Badminton ? 320 : W / 2, Floor - PetH };
-    if (s == Sport::Basket) moveHoop();
     if (s == Sport::Soccer) { right = rnd(0, 1) > 0.5; newBall(); ball.setY(Floor - 15); }
     if (s == Sport::Badminton) { rival = { 940, Floor - PetH }; serve(); m_wait = 0.4; }
 }
@@ -42,82 +40,18 @@ void CourtSim::step(const Keys &k) {
     swing = std::max(0.0, swing - Dt);
     rivalSwing = std::max(0.0, rivalSwing - Dt);
     switch (sport) {
-    case Sport::Basket: stepBasket(k); break;
     case Sport::Soccer: stepSoccer(k); break;
-    case Sport::Badminton: stepBadminton(k); break;
+    default: stepBadminton(k); break;
     }
     m_old = k;
-}
-
-// ───────────── 投籃：寵物自己就是球 ─────────────
-void CourtSim::moveHoop() {
-    right = rnd(0, 1) > 0.5;
-    ringY = m_ringBase = rnd(270, 420);
-}
-
-void CourtSim::stepBasket(const Keys &k) {
-    const int dir = int(k.right) - int(k.left);
-    if (m_made >= 5) ringY = m_ringBase + 45 * std::sin(time * 1.6);         // 進了五球之後籃框會上下移動
-    if (!air) {
-        if (dir) face = dir;
-        if (k.up && !m_old.up) { charge = 0; m_chargeT = 0; }
-        if (charge >= 0) {
-            m_chargeT += Dt;
-            const double t = std::fmod(m_chargeT, 2.0);                      // 力道一秒到滿，再一秒降回來
-            charge = t < 1 ? t : 2 - t;
-            if (!k.up) {
-                const double v = 480 + 860 * charge;
-                petV = { face * v * std::cos(kLoftDeg * kRad), -v * std::sin(kLoftDeg * kRad) };
-                air = true;
-                slam = m_scored = false;
-                m_launchX = pet.x();
-                charge = -1;
-            }
-        } else {
-            pet.rx() = std::clamp(pet.x() + dir * kRun * Dt, 28.0, W - 28);
-        }
-        return;
-    }
-    const QPointF old = pet;
-    petV.rx() += dir * 520 * Dt;
-    if (k.down && !m_old.down && !slam) { slam = true; petV = { petV.x() * 0.2, std::max(petV.y(), 780.0) }; }
-    petV.ry() += kG * Dt;
-    pet += petV * Dt;
-    if (pet.x() < 28 || pet.x() > W - 28) { pet.setX(std::clamp(pet.x(), 28.0, W - 28)); petV.setX(-petV.x() * 0.5); }
-    if (!m_scored && petV.y() > 0 && old.y() < ringY && pet.y() >= ringY && std::abs(pet.x() - ringX()) <= RingHalf) {
-        m_scored = true;
-        ++m_made;
-        ++streak;
-        const bool far = std::abs(m_launchX - ringX()) >= kFar;
-        const int pts = (far ? 3 : 2) + (slam ? 1 : 0) + (streak >= 3 ? 1 : 0);
-        QString t = slam ? QStringLiteral("灌籃") : far ? QStringLiteral("三分球") : QStringLiteral("進球");
-        if (streak >= 3) t += QStringLiteral(" 連進 %1 球").arg(streak);
-        petV.setX(petV.x() * 0.15);
-        award(pts, t, { ringX(), ringY });
-    }
-    if (pet.y() >= Floor - PetH) {
-        pet.setY(Floor - PetH);
-        petV = {};
-        air = false;
-        if (m_scored) moveHoop();
-        else miss(QStringLiteral("沒進"), pet);
-        m_scored = false;
-    }
 }
 
 QVector<QPointF> CourtSim::aim() const {
     QVector<QPointF> out;
     if (charge < 0) return out;
-    QPointF p = sport == Sport::Basket ? pet : ball, v;
-    if (sport == Sport::Basket) {
-        const double s = 480 + 860 * charge;
-        v = { face * s * std::cos(kLoftDeg * kRad), -s * std::sin(kLoftDeg * kRad) };
-    } else {
-        const double deg = (chargeLow ? 7 : 42) * kRad, s = chargeLow ? 800 + 700 * charge : 520 + 720 * charge;
-        v = { face * s * std::cos(deg), -s * std::sin(deg) };
-    }
-    const int n = sport == Sport::Basket ? int(1.25 * -v.y() / kG / Dt) : 24;      // 投籃畫到剛過最高點
-    for (int i = 1; i <= n; ++i) {
+    const double deg = (chargeLow ? 7 : 42) * kRad, s = chargeLow ? 800 + 700 * charge : 520 + 720 * charge;
+    QPointF p = ball, v(face * s * std::cos(deg), -s * std::sin(deg));
+    for (int i = 1; i <= 24; ++i) {
         v.ry() += kG * Dt;
         p += v * Dt;
         if (p.y() > Floor - 15) break;
@@ -230,12 +164,17 @@ void CourtSim::stepSoccer(const Keys &k) {
 }
 
 // ───────────── 羽球：跟對手來回打 ─────────────
-double CourtSim::lands(QPointF p, QPointF v, bool *clears) const {
+void CourtSim::fly(QPointF &p, QPointF &v) {
+    v += QPointF(-kShuttleDrag * v.x(), kShuttleG - kShuttleDrag * v.y()) * Dt;
+    p += v * Dt;
+    if (p.y() < 14) { p.setY(14); v.setY(std::max(0.0, v.y())); }      // 不要飛出畫面
+}
+
+double CourtSim::lands(QPointF p, QPointF v, bool *clears) {
     if (clears) *clears = true;
     for (int i = 0; i < 400; ++i) {
         const QPointF old = p;
-        v += QPointF(-kShuttleDrag * v.x(), kShuttleG - kShuttleDrag * v.y()) * Dt;
-        p += v * Dt;
+        fly(p, v);
         if (clears && (old.x() - NetX) * (p.x() - NetX) <= 0 && old.x() != p.x()) {
             const double y = old.y() + (p.y() - old.y()) * (NetX - old.x()) / (p.x() - old.x());
             if (y > NetTop - 14) *clears = false;
@@ -247,7 +186,7 @@ double CourtSim::lands(QPointF p, QPointF v, bool *clears) const {
 
 double CourtSim::landing() const { return lands(ball, ballV, nullptr); }
 
-QPointF CourtSim::loft(const QPointF &from, double tx, double degrees) const {
+QPointF CourtSim::loft(const QPointF &from, double tx, double degrees) {
     const int d = tx > from.x() ? 1 : -1;
     QPointF v;
     for (double deg = degrees; deg <= 84; deg += 4) {             // 會掛網就打高一點
@@ -264,7 +203,7 @@ QPointF CourtSim::loft(const QPointF &from, double tx, double degrees) const {
     return v;
 }
 
-bool CourtSim::smashTo(const QPointF &from, double tx, QPointF *v) const {
+bool CourtSim::smashTo(const QPointF &from, double tx, QPointF *v) {
     for (; tx < W - 20; tx += 30) {                               // 太陡會掛網：往後場移，直到過得去
         const QPointF d(tx - from.x(), Floor - from.y());
         *v = d / std::hypot(d.x(), d.y()) * 1500;
@@ -317,8 +256,7 @@ void CourtSim::stepBadminton(const Keys &k) {
     }
 
     const QPointF old = ball;
-    ballV += QPointF(-kShuttleDrag * ballV.x(), kShuttleG - kShuttleDrag * ballV.y()) * Dt;
-    ball += ballV * Dt;
+    fly(ball, ballV);
     if ((old.x() - NetX) * (ball.x() - NetX) <= 0 && ball.y() > NetTop) {
         const bool mine = side < 0;                               // 對手打掛網：我得分
         ball.setX(NetX - side * 14);
@@ -386,15 +324,6 @@ Keys CourtSim::bot(const CourtSim &s) {
         return false;
     };
     switch (s.sport) {
-    case Sport::Basket: {
-        if (s.air) break;
-        const int want = s.right ? 1 : -1;
-        const double dist = std::abs(s.ringX() - s.pet.x());
-        if (s.charge < 0 && (dist < 200 || dist > 760)) { toward(s.ringX() - want * 480, 5); break; }
-        if (s.face != want && s.charge >= 0) { k.left = want < 0; k.right = want > 0; }       // 集氣時原地轉身
-        k.up = !(s.charge >= 0 && s.face == want && scoresNow(Keys()));
-        break;
-    }
     case Sport::Soccer: {
         const int want = s.right ? 1 : -1;
         if (!s.carried) { if (!s.live) toward(s.ball.x(), 6); break; }
@@ -405,7 +334,7 @@ Keys CourtSim::bot(const CourtSim &s) {
         (low ? k.down : k.up) = true;
         break;
     }
-    case Sport::Badminton: {
+    default: {
         if (!s.live || s.side > 0) { toward(320, 8); break; }
         toward(std::clamp(s.landing() - 10, 45.0, NetX - 50), 8);
         const double dx = s.ball.x() - s.pet.x(), dy = s.ball.y() - s.pet.y();

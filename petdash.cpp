@@ -1974,7 +1974,7 @@ void PetDash::pagePet() {
 void PetDash::pageHelp() {
     const struct { const char *h, *t; } tips[] = {
         { "跟寵物互動", "按住可以抓起來，甩出去會飛；點一下彈出這個儀表板；按右鍵有完整選單。" },
-        { "小遊戲", "投籃、足球、羽球都用上下左右玩。按 Ctrl + Alt + G 開始，Esc 結束。" },
+        { "小遊戲", "八種遊戲都用上下左右玩，選單也可以用滑鼠點。可以對電腦、兩人同一台，或連線對打。按 Ctrl + Alt + G 開始，Esc 結束。" },
         { "首頁", "最上面是現在該處理的事；下面是本月時數、目前帳號、進行中的工作、專注鐘。點區塊會進入對應的袖珍頁。" },
         { "報表", "每個月的時數、門檻紅線與影片比例，數字與 cool -t 完全一致，可匯出 TXT／CSV／JSON。" },
         { "帳號", "切換、檢查登入是否有效、用已保存的密碼背景重新登入、新增與刪除（刪除要點兩次）。" },
@@ -2032,25 +2032,37 @@ void PetDash::updateBlock(bool always) {
 void PetDash::pageGames() {
     PetGame *g = m_pet->m_game;
     label(QStringLiteral("累積積分"), QString::number(g->points()));
-    m_y += text(QStringLiteral("最佳　投籃 %1　足球 %2　羽球 %3").arg(g->best(PetGame::Sport::Basket)).arg(g->best(PetGame::Sport::Soccer)).arg(g->best(PetGame::Sport::Badminton)), kPad, kInner, 12, kMuted);
     m_y += 4;
     rule();
+    auto games = [&](auto run) {                                  // 八種遊戲，一排四個
+        const int bw = (kInner - 18) / 4;
+        for (int i = 0; i < kSportCount; ++i)
+            button(QRect(kPad + i % 4 * (bw + 6), m_y + i / 4 * 36, bw, 30), PetGame::sportName(PetGame::Sport(i)), [run, i] { run(PetGame::Sport(i)); });
+        m_y += 76;
+    };
     if (g->active()) {
         m_y += text(QStringLiteral("%1 進行中　剩 %2 秒　分數 %3").arg(PetGame::sportName(g->sport())).arg(g->remaining()).arg(g->score()), kPad, kInner, 13, kInk, true);
         m_y += 4;
         button(QRect(kPad, m_y, kInner, 30), QStringLiteral("結束這一局"), [g] { g->stop(); });
         m_y += 38;
     } else {
-        m_y += text(QStringLiteral("一局 60 秒，用上下左右玩，不用滑鼠。"), kPad, kInner, 12, kMuted);
-        for (const char *t : { "投籃：按住 ↑ 集氣，放開投出，空中按 ↓ 下扣", "足球：↑ 踢高球，↓ 踢低球，看守門員跳不跳", "羽球：↑ 高遠球，↓ 殺球，按著 ←→ 控制落點" })
-            m_y += text(QString::fromUtf8(t), kPad, kInner, 12, kMuted);
-        if (g->hasHotkey()) m_y += text(QStringLiteral("在任何地方按 Ctrl + Alt + G 就能開始。"), kPad, kInner, 12, kInk);
+        m_y += text(QStringLiteral("用上下左右玩，選單也可以用滑鼠點。"), kPad, kInner, 12, kMuted);
+        if (g->hasHotkey()) m_y += text(QStringLiteral("在任何地方按 Ctrl + Alt + G 就能打開。"), kPad, kInner, 12, kInk);
         m_y += 6;
-        const int bw = (kInner - 12) / 3;
-        int i = 0;
-        for (auto s : { PetGame::Sport::Basket, PetGame::Sport::Soccer, PetGame::Sport::Badminton })
-            button(QRect(kPad + i++ * (bw + 6), m_y, bw, 32), PetGame::sportName(s), [g, s] { g->start(s); }, true);
-        m_y += 40;
+        if (!g->hosting() && !g->joined()) {
+            const auto modes = g->modes();
+            const int mw = (kInner - 6) / 2;
+            int n = 0;
+            for (const auto &m : modes) {
+                if (m.first == PetGame::Mode::Net) continue;      // 連線在下面
+                const auto now = modes[g->modeIndex()].first;
+                const bool on = m.first == (now == PetGame::Mode::Net ? PetGame::Mode::Cpu : now);
+                button(n < 2 ? QRect(kPad + n * (mw + 6), m_y, mw, 28) : QRect(kPad, m_y + 34, kInner, 28), m.second, [g, k = m.first] { g->setMode(k); }, on);
+                ++n;
+            }
+            m_y += 72;
+            games([g](PetGame::Sport s) { g->start(s); });
+        }
     }
     rule();
     label(QStringLiteral("多人連線（同一個區域網路）"));
@@ -2070,11 +2082,14 @@ void PetDash::pageGames() {
         m_y += 4;
         boardLines();
         m_y += 4;
-        const int bw = (kInner - 12) / 3;
-        int i = 0;
-        for (auto s : { PetGame::Sport::Basket, PetGame::Sport::Soccer, PetGame::Sport::Badminton })
-            button(QRect(kPad + i++ * (bw + 6), m_y, bw, 30), QStringLiteral("開賽 ") + PetGame::sportName(s), [g, s] { if (!g->active()) g->startMatch(s); }, true);
-        m_y += 36;
+        if (!g->active()) {
+            const auto modes = g->modes();
+            const int mw = (kInner - 6) / 2;
+            for (int n = 0; n < modes.size(); ++n) button(QRect(kPad + n * (mw + 6), m_y, mw, 28), modes[n].second, [g, k = modes[n].first] { g->setMode(k); }, n == g->modeIndex());
+            m_y += 34;
+            if (g->peers() == 0) m_y += text(QStringLiteral("有人加入之後，選一個遊戲就開始。"), kPad, kInner, 12, kMuted) + 4;
+            else games([g](PetGame::Sport s) { g->play(s); });
+        }
         button(QRect(kPad, m_y, kInner, 28), QStringLiteral("結束主持"), [g] { g->leave(); });
         m_y += 36;
     } else if (g->joined() || g->joining()) {
@@ -2085,7 +2100,7 @@ void PetDash::pageGames() {
         button(QRect(kPad, m_y, kInner, 28), QStringLiteral("離開"), [g] { g->leave(); });
         m_y += 36;
     } else {
-        m_y += text(QStringLiteral("一人主持、其他人輸入主持人的位址加入，同一局比誰分數高。"), kPad, kInner, 12, kMuted);
+        m_y += text(QStringLiteral("一人主持，其他人輸入主持人的位址加入。可以一對一對打，也可以一起比分數。"), kPad, kInner, 12, kMuted);
         m_y += 6;
         button(QRect(kPad, m_y, kInner, 30), QStringLiteral("主持一場"), [g] { g->host(); }, true);
         m_y += 38;

@@ -1,10 +1,12 @@
 // 小遊戲規則測試：不開視窗，只給上下左右。用 dev\gametest.cmd 執行。
-#include "../courtsim.h"
+#include "../arena.h"
 #include <cstdio>
 #include <cmath>
 #include <functional>
+#include <memory>
 
 static int fails = 0;
+static double W2() { return Arena::W / 2; }
 static void check(bool ok, const char *what) { std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++fails; }
 
 struct Run { int score; int good; int bad; bool sane; double longestQuiet; };
@@ -26,22 +28,198 @@ static Run play(Sport s, quint32 seed, const std::function<Keys(const CourtSim &
     return r;
 }
 
+static const char *names[] = { "basket", "soccer", "badminton", "snake", "coins", "rhythm", "run", "blocks" };
+using Who = std::function<Keys(Arena &, int, int)>;             // (場上, 第幾格, 第幾個人)
+static Who cpu(int level) { return [level](Arena &a, int, int w) { return a.think(w, level); }; }
+static Who masher(quint32 seed) {
+    auto x = std::make_shared<quint32>(seed * 104729 + 5);
+    auto held = std::make_shared<Keys>();
+    return [x, held](Arena &, int i, int) {
+        if (i % 11 == 0) { *x = *x * 1664525u + 1013904223u; const quint32 v = *x >> 12; *held = { bool(v & 1), bool(v & 2), bool(v & 4), bool(v & 8) }; }
+        return *held;
+    };
+}
+static const Who idle = [](Arena &, int, int) { return Keys(); };
+
+struct Match { int s0, s1, winner; double secs; bool sane, ended, roundtrip; int events; };
+static Match match(Sport s, int players, quint32 seed, const Who &a, const Who &b, double secs = 0) {
+    Arena g;
+    g.reset(s, players, seed, secs > 0 ? secs : Arena::duelSecs(s));
+    Match m{ 0, 0, -1, 0, true, false, true, 0 };
+    int i = 0;
+    for (; i < 60 * 150 && !g.over; ++i) {
+        const Keys k[2] = { a(g, i, 0), players == 2 ? b(g, i, 1) : Keys() };
+        g.step(k);
+        m.events += int(g.events.size());
+        for (double v : { g.body[0].pos.x(), g.body[1].pos.x(), g.ball.x() }) if (!std::isfinite(v) || v < -20 || v > Arena::W + 20) m.sane = false;
+        for (double v : { g.body[0].pos.y(), g.body[1].pos.y(), g.ball.y() }) if (!std::isfinite(v) || v < -900 || v > Arena::Floor + 1) m.sane = false;
+        if (g.score[0] < 0 || g.score[1] < 0 || g.items.size() > 40 || g.notes.size() > 64 || g.track[0].size() > 64) m.sane = false;
+        if (i % 97 == 0) { Arena c; if (!c.load(g.save()) || c.save() != g.save()) m.roundtrip = false; }
+    }
+    m.s0 = g.score[0]; m.s1 = g.score[1]; m.winner = g.winner; m.ended = g.over; m.secs = i / 60.0;
+    return m;
+}
+
+static void arenaTests() {
+    const int kN = 60;
+    std::printf("\n=== solo, 60 s ===\n");
+    for (int s = 0; s < 8; ++s) {
+        if (!Arena::hasSolo(Sport(s))) continue;
+        double good = 0, mash = 0, none = 0; int low = 1 << 30; bool ok = true;
+        for (quint32 seed = 1; seed <= kN; ++seed) {
+            const Match a = match(Sport(s), 1, seed * 2654435761u, cpu(5), idle, 60), b = match(Sport(s), 1, seed * 2654435761u, masher(seed), idle, 60), c = match(Sport(s), 1, seed * 2654435761u, idle, idle, 60);
+            good += a.s0; mash += b.s0; none += c.s0; low = std::min(low, a.s0);
+            ok = ok && a.sane && b.sane && c.sane && a.ended && a.roundtrip && b.roundtrip;
+        }
+        std::printf("%-10s skilled %.1f (min %d)  mashing %.1f  idle %.1f\n", names[s], good / kN, low, mash / kN, none / kN);
+        check(ok, "stays in bounds, ends, survives save/load");
+        check(low > 0 && good > mash * (Sport(s) == Sport::Run ? 1.1 : 1.5), "playing well pays off");
+        if (Sport(s) != Sport::Run) check(none / kN < 1, "doing nothing scores (almost) nothing");
+    }
+    std::printf("\n=== duels ===\n");
+    for (int s = 0; s < 8; ++s) {
+        int left = 0, draws = 0, strong = 0, mid = 0, overMash = 0, easyMash = 0, overIdle = 0, seen = 0; double secs = 0, pts = 0; bool ok = true;
+        for (quint32 seed = 1; seed <= kN; ++seed) {
+            const Match even = match(Sport(s), 2, seed * 2654435761u, cpu(3), cpu(3));
+            left += even.winner == 0; draws += even.winner < 0; secs += even.secs; pts += even.s0 + even.s1; seen += even.events;
+            const bool flip = seed & 1;
+            const Match st = flip ? match(Sport(s), 2, seed * 2654435761u + 1, cpu(1), cpu(5)) : match(Sport(s), 2, seed * 2654435761u + 1, cpu(5), cpu(1));
+            strong += st.winner == (flip ? 1 : 0);
+            const Match md = flip ? match(Sport(s), 2, seed * 2654435761u + 2, cpu(2), cpu(4)) : match(Sport(s), 2, seed * 2654435761u + 2, cpu(4), cpu(2));
+            mid += md.winner == (flip ? 1 : 0);
+            const Match ma = match(Sport(s), 2, seed * 2654435761u + 3, masher(seed), cpu(3)), m1 = match(Sport(s), 2, seed * 2654435761u + 3, masher(seed), cpu(1)), id = match(Sport(s), 2, seed * 2654435761u + 4, idle, cpu(1));
+            overMash += ma.winner == 1; easyMash += m1.winner == 0; overIdle += id.winner == 1;
+            for (const Match &m : { even, st, md, ma, m1, id }) ok = ok && m.sane && m.ended && m.roundtrip;
+        }
+        std::printf("%-10s even: left %d right %d draw %d, %.0fs, %.1f pts | L5>L1 %d  L4>L2 %d  L3>mash %d  mash>L1 %d  L1>idle %d  (of %d)\n", names[s], left, kN - left - draws, draws, secs / kN, pts / kN, strong, mid, overMash, easyMash, overIdle, kN);
+        check(ok, "every match ends, stays in bounds, survives save/load");
+        check(left > kN / 4 && kN - left - draws > kN / 4, "neither side has an advantage");
+        check(strong > kN * 0.85 && mid > kN * 0.6, "a stronger opponent wins more");
+        check(overMash > kN * 0.75, "mashing does not beat a normal opponent");
+        check(overIdle > kN * 0.9, "the weakest opponent still beats nobody");
+        check(pts / kN > 3, "both sides get to score");
+    }
+
+    std::printf("\n=== basketball rules ===\n");
+    const Keys none[2] = {};
+    auto fresh = [&] { Arena a; a.reset(Sport::Basket, 2, 9, 90); return a; };
+    {
+        Arena a = fresh();
+        check(a.owner == -1, "the ball starts loose on the court");
+        for (int i = 0; i < 400 && a.owner < 0; ++i) { const Keys k[2] = { { false, a.body[0].pos.x() < a.ball.x() - 8, false, false }, {} }; a.step(k); }
+        check(a.owner == 0, "walking to the ball picks it up");
+        a.body[0].safe = 0;
+        a.body[1].pos = a.body[0].pos + QPointF(40, 0);
+        a.step(none);
+        check(a.owner == 1 && a.body[0].stun > 0, "touching the carrier hands the ball to the other player");
+        a.step(none);
+        check(a.owner == 1, "the ball does not bounce straight back");
+        a.body[1].safe = 0; a.body[0].stun = 0; a.body[0].pos = a.body[1].pos + QPointF(0, -150); a.body[0].air = true;
+        a.step(none);
+        check(a.owner == 1, "jumping over the other player is not a touch");
+    }
+    for (int who = 0; who < 2; ++who) {                          // 兩邊都有框，各投各的
+        int made = 0, own = 0; bool restart = true;
+        for (int hold = 5; hold < 60; ++hold) {
+            Arena a = fresh();
+            a.owner = who; a.body[who].pos.setX(a.ringX(1 - who) + (who ? 1 : -1) * 420); a.body[1 - who].pos.setX(who ? W2() + 500 : W2() - 500);
+            a.body[who].safe = 5;
+            for (int i = 0; i < hold; ++i) { Keys k[2]; k[who].down = true; a.step(k); }
+            const QPointF before = a.body[who].pos;
+            a.step(none);
+            if (a.owner == who || std::abs(before.x() - a.body[who].pos.x()) > 1) restart = false;
+            for (int i = 0; i < 120 && !a.score[0] && !a.score[1]; ++i) a.step(none);
+            made += a.score[who] > 0; own += a.score[1 - who] > 0;
+            if (a.score[who] && a.owner != 1 - who) restart = false;
+        }
+        std::printf("      player %d: %d of 55 hold lengths go in\n", who + 1, made);
+        check(made >= 4 && !own, "each player scores in the far hoop with the right power");
+        check(restart, "the pet throws the ball, stays put, and the other side restarts");
+    }
+    {
+        Arena a = fresh();
+        a.owner = 0; a.body[1].pos.setX(1200);
+        for (int i = 0; i < 60 * 9 && a.owner == 0; ++i) a.step(none);
+        check(a.owner == 1, "holding the ball too long gives it away");
+    }
+    std::printf("\n=== other rules ===\n");
+    {
+        Arena a; a.reset(Sport::Soccer, 2, 3, 90);
+        a.ball = { 1100, 560 }; a.ballV = { 900, 0 }; a.body[1].pos.setX(700);
+        for (int i = 0; i < 30 && !a.score[0]; ++i) a.step(none);
+        check(a.score[0] == 1 && a.score[1] == 0, "a ball in the right goal scores for the left player");
+        a.ball = { 180, 560 }; a.ballV = { -900, 0 }; a.body[0].pos.setX(500); a.hold = 0;
+        for (int i = 0; i < 30 && !a.score[1]; ++i) a.step(none);
+        check(a.score[1] == 1, "a ball in the left goal scores for the right player");
+        a.reset(Sport::Soccer, 2, 3, 90);
+        a.ball = a.body[0].pos + QPointF(60, 10); a.ballV = {};
+        Keys k[2]; k[0].down = true; a.step(k); a.step(k);
+        const double lob = a.ballV.y();
+        a.reset(Sport::Soccer, 2, 3, 90);
+        a.ball = a.body[0].pos + QPointF(60, 10); a.ballV = {};
+        k[0].right = true; a.step(k); a.step(k);
+        check(lob < -600 && a.ballV.y() > -300 && a.ballV.x() > 900, "down lobs, down with forward drives");
+    }
+    {
+        Arena a; a.reset(Sport::Badminton, 2, 3, 90);
+        const int s = a.side;
+        for (int i = 0; i < 50; ++i) a.step(none);
+        Keys k[2]; k[s].up = true; a.step(k);
+        check(a.live && a.side == 1 - s && (a.landing() - W2()) * (s ? -1 : 1) > 0, "the server puts it over the net");
+        for (int i = 0; i < 300 && !a.score[0] && !a.score[1]; ++i) a.step(none);
+        check(a.score[s] == 1 && a.side == s, "missing gives a point and the winner serves");
+    }
+    {
+        Arena a; a.reset(Sport::Coins, 2, 3, 90);
+        a.score[1] = 5; a.items.clear();
+        a.body[1].pos = { 640, 568 }; a.body[0].pos = { 640, 480 }; a.body[0].air = true; a.body[0].vel = { 0, 500 };
+        for (int i = 0; i < 10 && a.score[1] == 5; ++i) a.step(none);
+        check(a.score[1] == 2 && a.body[1].stun > 0, "stomping makes the other player drop coins");
+    }
+    {   // 亂七八糟的連線資料不能讓程式壞掉
+        bool safe = true; quint32 x = 77; int accepted = 0;
+        for (int s = 0; s < 8; ++s) {
+            Arena a; a.reset(Sport(s), 2, 5, 90);
+            for (int i = 0; i < 300; ++i) { const Keys k[2] = { a.think(0, 3), a.think(1, 3) }; a.step(k); }
+            const QByteArray good = a.save();
+            for (int n = 0; n < 4000; ++n) {
+                QByteArray d = good;
+                for (int j = 0; j < 1 + n % 4; ++j) { x = x * 1664525u + 1013904223u; d[int((x >> 8) % quint32(d.size()))] = char(x >> 20); }
+                if (n % 5 == 0) d.truncate(int((x >> 9) % quint32(d.size())));
+                Arena c;
+                if (!c.load(d)) continue;
+                ++accepted;
+                for (const Arena::Board &b : c.board) safe = safe && b.cell.size() == 200;
+                safe = safe && c.owner >= -1 && c.owner <= 1 && c.notes.size() <= 64 && std::isfinite(c.ball.x());
+                for (const auto &q : c.notes) safe = safe && q.lane >= 0 && q.lane < 4;
+            }
+        }
+        std::printf("      %d of 32000 damaged packets were still in range\n", accepted);
+        check(safe, "damaged network data is refused or harmless");
+    }
+    {
+        bool same = true;
+        for (int s = 0; s < 8; ++s) { const Match a = match(Sport(s), 2, 42, cpu(4), cpu(2)), b = match(Sport(s), 2, 42, cpu(4), cpu(2)); same = same && a.s0 == b.s0 && a.s1 == b.s1 && a.secs == b.secs; }
+        check(same, "same seed and keys give the same match");
+    }
+}
+
 int main() {
-    const char *names[] = { "basket", "soccer", "badminton" };
-    for (int s = 0; s < 3; ++s) {
+    arenaTests();
+    for (int s = 1; s < 3; ++s) {
         // 會玩的人、亂按的人、什麼都不按的人，各 200 局
         double sum[3] = {}, good = 0, bad = 0, quiet = 0;
         int low = 1 << 30, high = 0;
         bool sane = true, idleZero = true;
         for (quint32 seed = 1; seed <= 200; ++seed) {
-            const Run a = play(Sport(s), seed * 7919, [](const CourtSim &c, int) { return CourtSim::bot(c); });
+            const Run a = play(Sport(s), seed * 2654435761u, [](const CourtSim &c, int) { return CourtSim::bot(c); });
             quint32 x = seed * 104729;
             Keys held;
-            const Run b = play(Sport(s), seed * 7919, [&](const CourtSim &, int i) {
+            const Run b = play(Sport(s), seed * 2654435761u, [&](const CourtSim &, int i) {
                 if (i % 14 == 0) { x = x * 1664525u + 1013904223u; const quint32 v = x >> 12; held = { bool(v & 1), bool(v & 2), bool(v & 4), bool(v & 8) }; }
                 return held;
             });
-            const Run n = play(Sport(s), seed * 7919, [](const CourtSim &, int) { return Keys(); });
+            const Run n = play(Sport(s), seed * 2654435761u, [](const CourtSim &, int) { return Keys(); });
             sum[0] += a.score; sum[1] += b.score; sum[2] += n.score;
             good += a.good; bad += a.bad;
             quiet = std::max(quiet, a.longestQuiet);
@@ -60,23 +238,6 @@ int main() {
     }
 
     std::printf("\nrules\n");
-    {   // 每個鍵都有作用
-        CourtSim c; c.reset(Sport::Basket, 3);
-        const double x = c.pet.x();
-        for (int i = 0; i < 30; ++i) c.step({ true, false, false, false });
-        check(c.pet.x() < x - 150 && c.face == -1, "left runs left");
-        for (int i = 0; i < 60; ++i) c.step({ false, true, false, false });
-        check(c.pet.x() > x + 150 && c.face == 1, "right runs right");
-        for (int i = 0; i < 40; ++i) c.step({ false, false, true, false });
-        check(c.charge > 0.5 && !c.air && !c.aim().isEmpty(), "holding up charges and shows the path");
-        c.step({});
-        check(c.air && c.charge < 0, "letting go of up shoots");
-        CourtSim d = c;
-        for (int i = 0; i < 20; ++i) { c.step({}); d.step({ true, false, false, false }); }
-        check(d.pet.x() < c.pet.x() - 10, "left steers in the air");
-        c.step({ false, false, false, true });
-        check(c.slam && c.petV.y() > 700, "down slams");
-    }
     int kick[2][2];
     for (int low = 0; low < 2; ++low) {   // 高低球要看守門員
         int stand = 0, jump = 0, n = 0;
@@ -117,7 +278,7 @@ int main() {
     }
     {   // 同一個種子、同樣的按鍵，結果要一模一樣（多人連線才公平）
         bool same = true;
-        for (int s = 0; s < 3; ++s) same = same && play(Sport(s), 42, [](const CourtSim &c, int) { return CourtSim::bot(c); }).score
+        for (int s = 1; s < 3; ++s) same = same && play(Sport(s), 42, [](const CourtSim &c, int) { return CourtSim::bot(c); }).score
                                                     == play(Sport(s), 42, [](const CourtSim &c, int) { return CourtSim::bot(c); }).score;
         check(same, "same seed and keys give the same round");
     }

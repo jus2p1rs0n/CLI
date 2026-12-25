@@ -1,7 +1,7 @@
 #pragma once
-// 寵物小遊戲：投籃、足球、羽球，全部用上下左右玩，不用滑鼠。規則在 courtsim。
-// 一局 60 秒，積分會存起來；可以在區域網路上多人連線，比誰分數高。
-#include "courtsim.h"
+// 寵物小遊戲：八種，全部用上下左右玩，選單也可以用滑鼠點。規則在 arena 與 courtsim，畫面在 arenaview。
+// 可以對電腦、兩人同一台、區域網路連線對打，或單人計分（連線時大家一起比分數）。
+#include "arena.h"
 #include <QObject>
 #include <QStringList>
 #include <QTimer>
@@ -16,6 +16,7 @@ class PetGame : public QObject {
     Q_OBJECT
 public:
     using Sport = ::Sport;
+    enum class Mode { Solo, Cpu, Local, Net };
     static constexpr quint16 kPort = 47321;
 
     explicit PetGame(DeskPet *pet);
@@ -23,18 +24,26 @@ public:
 
     bool active() const { return m_active; }
     Sport sport() const { return m_sport; }
-    int score() const { return m_sim.score; }
+    int score() const;
     int remaining() const;
     static QString sportName(Sport s);
     static QString sportKey(Sport s);
+    static Sport sportOf(const QString &key);
+    QVector<QPair<Mode, QString>> modes() const;            // 現在可以選的對手
+    int modeIndex() const;
+    void setMode(Mode m);
+    QString subtitle(Sport s) const;                        // 選單上每種遊戲底下那行字
+    QString play(Sport s);                                  // 照目前選的對手開始；不能開始時回傳原因
 
-    void start(Sport s, int secs = 60, quint32 seed = 0);   // 單人，或多人時由主持人／收到開賽訊息時呼叫
+    void start(Sport s);
     void stop();
     void summon();                                          // 快捷鍵：選項目，或把鍵盤交還給進行中的遊戲
     bool hasHotkey() const;
 
     int points() const;                                     // 累積積分
     int best(Sport s) const;
+    int wins(Sport s) const;                                // 贏電腦的次數
+    int level(Sport s) const;                               // 電腦對手目前的等級 1–5，贏了升、輸了降
 
     // 多人連線
     bool hosting() const { return m_server != nullptr; }
@@ -43,7 +52,8 @@ public:
     bool host();
     void joinHost(const QString &addr);
     void leave();
-    void startMatch(Sport s);                               // 主持人：大家一起開賽
+    void startMatch(Sport s);                               // 主持人：大家一起比分數
+    bool startDuel(Sport s);                                // 主持人：跟一位加入的人對打，其他人觀戰
     QStringList localAddresses() const;
     QString netStatus() const { return m_status; }
     int peers() const;
@@ -51,11 +61,21 @@ public:
 
 private:
     friend class GameField;
-    struct Peer { QTcpSocket *sock; QString name; int score = 0; QByteArray buf; };
+    struct Peer { QTcpSocket *sock; QString name, species; int score = 0; QByteArray buf; };
 
     void enter();
     void finish();
-    void scored(const CourtSim::Event &e);
+    void begin(Sport s, Mode mode, int secs, quint32 seed);
+    bool duel() const { return m_mode != Mode::Solo; }
+    bool useArena() const { return duel() || Arena::hasSolo(m_sport); }
+    bool remote() const { return m_mode == Mode::Net && !hosting(); }      // 對打的規則由主持人算
+    QString rivalSpecies() const;
+    QString speciesOf(const QString &s) const;
+    void sendKeys(const Keys &k);
+    void sendState(const QVector<Arena::Event> &events);
+    void abortDuel(const QString &why);
+    void duelLeft(const QString &why);
+    void scored();
     void pressAsBot(const Keys &k);
     void rebuildBoard();
     void broadcast(const QByteArray &line);
@@ -68,7 +88,14 @@ private:
     GameField *m_field;
     bool m_active = false;
     Sport m_sport = Sport::Basket;
-    CourtSim m_sim;
+    CourtSim m_sim;                                         // 足球、羽球的單人練習
+    Arena m_arena;                                          // 其他全部
+    Mode m_mode = Mode::Solo, m_choice = Mode::Cpu;         // 正在玩的、選單上選的
+    QString m_names[2], m_species[2];
+    int m_me = 0, m_level = 2;                              // 我是哪一邊；-1＝觀戰
+    QTcpSocket *m_duelSock = nullptr;
+    int m_turn = 0;
+    Keys m_netHeld, m_netTapped;
     double m_left = 0;                                      // 剩餘秒數；暫停時不會走
     bool m_bot = false;                                     // 測試：COOL_GAME_BOT
     Keys m_botKeys;

@@ -859,8 +859,12 @@ void DeskPet::buildMenu() {
     {
         QMenu *game = m_menu->addMenu(m_game->active() ? QStringLiteral("小遊戲（進行中）") : QStringLiteral("小遊戲"));
         mark(game->menuAction(), "sports_basketball", "遊戲", "more", m_game->active() ? QStringLiteral("進行中") : QStringLiteral("%1 分").arg(m_game->points()));
-        for (auto s : { PetGame::Sport::Basket, PetGame::Sport::Soccer, PetGame::Sport::Badminton })
-            add(game, QStringLiteral("%1（60 秒）").arg(PetGame::sportName(s)), [this, s] { m_game->start(s); });
+        if (!m_game->active()) {
+            add(game, QStringLiteral("選遊戲和對手…"), [this] { m_game->summon(); });
+            game->addSeparator();
+            for (int i = 0; i < kSportCount; ++i)
+                add(game, PetGame::sportName(PetGame::Sport(i)), [this, i] { m_game->start(PetGame::Sport(i)); });
+        }
         if (m_game->active()) add(game, QStringLiteral("回到這一局"), [this] { m_game->summon(); });
         if (m_game->active()) add(game, QStringLiteral("結束這一局"), [this] { m_game->stop(); });
         game->addSeparator();
