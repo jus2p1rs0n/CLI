@@ -13,6 +13,7 @@ struct Court { QColor floor, line; };
 Court courtOf(Sport s);
 void ball(QPainter &p, Sport s, const QPointF &c, double r, const QPointF &dir = { 0, 1 }, double turn = 0);
 void racket(QPainter &p, const QPointF &hand, double angle);
+QString keyword(int key);                                         // 空白、Shift、Enter；方向鍵是空的
 void keycap(QPainter &p, const QRectF &r, int key, bool down, const QColor &ink, const QColor &accent);
 void icon(QPainter &p, Sport s, const QPointF &c, double r);           // 選單上的圖示
 void arrow(QPainter &p, const QPointF &c, double r, int lane, const QColor &fill, const QColor &edge);      // 0 左 1 下 2 上 3 右

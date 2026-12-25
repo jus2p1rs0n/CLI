@@ -293,7 +293,7 @@ Keys Arena::aiBlocks(int who, int level) {
     const Board &b = board[who];
     if (m_aiPiece[who] != m_piece[who]) {                         // 新的一塊：把每種放法都試一次，選最平整的
         m_aiPiece[who] = m_piece[who];
-        m_aiT[who] = byLevel({ 0.55, 0.4, 0.28, 0.16, 0.05 }, level);
+        m_aiT[who] = byLevel({ 0.8, 0.6, 0.45, 0.3, 0.12 }, level);
         double best = -1e18;
         for (int r = 0; r < (b.kind == 1 ? 1 : 4); ++r) for (int x = -2; x < BW; ++x) {
             if (!fits(b, b.kind, r, x, 0)) continue;
@@ -324,8 +324,8 @@ Keys Arena::aiBlocks(int who, int level) {
         if (old.left || old.right) { m_aiT[who] = every; return k; }
         (b.x > m_aiX[who] ? k.left : k.right) = true;
         const int d = b.x > m_aiX[who] ? -1 : 1;
-        if (!fits(b, b.kind, b.rot, b.x + d, b.y)) { k = Keys(); k.down = m_dropReady[who]; }      // 過不去就放這裡
-    } else k.down = level >= 2 || b.y > 6;
+        if (!fits(b, b.kind, b.rot, b.x + d, b.y)) { k = Keys(); k.drop = !old.drop; }      // 過不去就放這裡
+    } else if (level >= 2 || b.y > 6) k.drop = !old.drop;
     return k;
 }
 

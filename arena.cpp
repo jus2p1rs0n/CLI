@@ -1078,14 +1078,19 @@ void Arena::stepBlocks(const Keys k[2]) {
             for (const QPoint &o : { QPoint(0, 0), QPoint(-1, 0), QPoint(1, 0), QPoint(0, -1), QPoint(-2, 0), QPoint(2, 0), QPoint(0, -2) })
                 if (fits(b, b.kind, r, b.x + o.x(), b.y + o.y())) { b.rot = r; b.x += o.x(); b.y += o.y(); settle(); break; }      // 靠牆時往旁邊讓一格
         }
-        m_upT[i] = k[i].up ? m_upT[i] + Dt : 0;
-        if (m_upT[i] > 0.3 && m_upT[i] - Dt <= 0.3) { swapBlock(i); continue; }      // 按住 ↑：暫存
+        if (pressed(k, i, &Keys::hold) && !b.swapped) { swapBlock(i); continue; }      // Shift：暫存
+        if (pressed(k, i, &Keys::drop)) {                         // 空白鍵：直接落到底，馬上固定
+            while (fits(b, b.kind, b.rot, b.x, b.y + 1)) ++b.y;
+            cue(Bounce, {});
+            lockBlock(i);
+            continue;
+        }
         if (!k[i].down) m_dropReady[i] = true;
         const bool fast = k[i].down && m_dropReady[i];
         if (fits(b, b.kind, b.rot, b.x, b.y + 1)) {
-            const double every = fast ? 0.018 : std::max(0.3, 0.7 - time * 0.005);
+            const double every = fast ? 0.04 : std::max(0.3, 0.7 - time * 0.005);
             if ((m_fall[i] += Dt) >= every) { ++b.y; m_ground[i] = 0; m_fall[i] = fast ? m_fall[i] - every : 0; }
-        } else if ((m_ground[i] += Dt) > (fast ? 0.05 : 0.45)) lockBlock(i);
+        } else if ((m_ground[i] += Dt) > 0.45) lockBlock(i);
     }
 }
 

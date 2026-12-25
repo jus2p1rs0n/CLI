@@ -182,6 +182,34 @@ static void arenaTests() {
         for (int i = 0; i < 10 && a.score[1] == 5; ++i) a.step(none);
         check(a.score[1] == 2 && a.body[1].stun > 0, "stomping makes the other player drop coins");
     }
+    {   // 疊方塊的六個鍵
+        Arena a;
+        auto tap = [&](bool Keys::*m, int frames = 1) { Keys k[2]; k[0].*m = true; for (int i = 0; i < frames; ++i) a.step(k); a.step(none); };
+        auto filled = [&] { int n = 0; for (quint8 c : a.board[0].cell) n += c > 0; return n; };
+        a.reset(Sport::Blocks, 1, 5, 90);
+        const int x0 = a.board[0].x;
+        tap(&Keys::left); const int left = a.board[0].x; tap(&Keys::right); tap(&Keys::right);
+        check(left == x0 - 1 && a.board[0].x == x0 + 1, "blocks: left and right move one cell");
+        a.reset(Sport::Blocks, 1, 5, 90);
+        while (a.board[0].kind == 1) tap(&Keys::drop);
+        const int kind = a.board[0].kind;
+        tap(&Keys::up, 40);
+        check(a.board[0].rot == 1 && a.board[0].held < 0 && a.board[0].kind == kind, "blocks: up turns once and never stores, even when held");
+        a.reset(Sport::Blocks, 1, 5, 90);
+        a.step(none); tap(&Keys::down, 30);
+        const int fell = a.board[0].y;
+        check(fell >= 8 && filled() == 0, "blocks: down falls faster without locking in the air");
+        const int next = a.board[0].next[0];
+        tap(&Keys::drop, 60);
+        check(filled() == 4 && a.board[0].kind == next && a.board[0].y < 4, "blocks: space drops one piece to the floor, holding it does not drop the next");
+        const int first = a.board[0].kind, second = a.board[0].next[0];
+        tap(&Keys::hold);
+        const bool stored = a.board[0].held == first && a.board[0].kind == second;
+        tap(&Keys::hold);
+        check(stored && a.board[0].held == first && a.board[0].kind == second, "blocks: shift stores the piece, once per piece");
+        tap(&Keys::drop); tap(&Keys::hold);
+        check(a.board[0].kind == first, "blocks: shift later brings the stored piece back");
+    }
     {   // 亂七八糟的連線資料不能讓程式壞掉
         bool safe = true; quint32 x = 77; int accepted = 0;
         for (int s = 0; s < kSportCount; ++s) {

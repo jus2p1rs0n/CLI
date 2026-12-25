@@ -80,6 +80,10 @@ void racket(QPainter &p, const QPointF &hand, double angle) {
     p.restore();
 }
 
+QString keyword(int key) {
+    return key == Qt::Key_Space ? QStringLiteral("空白") : key == Qt::Key_Shift ? QStringLiteral("Shift") : key == Qt::Key_Return ? QStringLiteral("Enter") : QString();
+}
+
 void keycap(QPainter &p, const QRectF &r, int key, bool down, const QColor &ink, const QColor &accent) {
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(0, 0, 0, 70));
@@ -87,6 +91,17 @@ void keycap(QPainter &p, const QRectF &r, int key, bool down, const QColor &ink,
     const QRectF k = down ? r.translated(0, 2) : r;
     p.setBrush(down ? accent : QColor("#fffdf8"));
     p.drawRoundedRect(k, 9, 9);
+    if (const QString word = keyword(key); !word.isEmpty()) {     // 不是方向鍵：寫字
+        p.save();
+        QFont f = p.font();
+        f.setPixelSize(15);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(down ? QColor(Qt::white) : ink);
+        p.drawText(k, Qt::AlignCenter, word);
+        p.restore();
+        return;
+    }
     p.save();
     p.translate(k.center());
     p.rotate(key == Qt::Key_Up ? 0 : key == Qt::Key_Right ? 90 : key == Qt::Key_Down ? 180 : 270);

@@ -160,7 +160,7 @@ private:
     double m_tapT[2] = { -9, -9 }, m_jumpT[2] = {}, m_coyote[2] = {};
     int m_tapDir[2] = {}, m_dashDir[2] = { 1, 1 };
     bool m_rise[2] = {};
-    double m_goldNext = 8, m_magnet = 9, m_held[2] = {}, m_upT[2] = {}, m_stepT[2] = {}, m_round = 0;
+    double m_goldNext = 8, m_magnet = 9, m_held[2] = {}, m_stepT[2] = {}, m_round = 0;
     int m_sub = 0, m_burn[2] = {}, m_piece[2] = {}, m_resets[2] = {}, m_noteAt = 0, m_lastHit = -1;
     bool m_grace[2] = {}, m_rain = false;
     QVector<Note> m_chart;

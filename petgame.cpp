@@ -47,7 +47,7 @@ Hint hintOf(Sport s, bool solo) {
     case Sport::Run: return { "煞車、衝刺", "跳過欄架和水窪", "蹲過橫桿" };
     case Sport::Sumo: return { "移動", "跳", "按住蓄力，放開衝撞" };
     case Sport::Paint: return { "走過的地方變成你的顏色", nullptr, nullptr };
-    default: return { "移動", "旋轉，按住是暫存", "快速落下" };
+    default: return { "移動", "旋轉", "加速落下" };
     }
 }
 QString ruleOf(Sport s) {
@@ -93,7 +93,7 @@ Guide guideOf(Sport s, bool solo) {
                  { "對撞時蓄力多的人贏。", "蹲著蓄力時比較不容易被推遠。", "踩到頭會讓對方暈一下，趁機衝撞。" } };
     case Sport::Paint: return { "走過的格子變成你的顏色，時間到時顏色多的贏。", { { "<>^v", "按住就一直走" } },
                  { "繞一小圈圍起來，裡面會整塊變成你的（最多 24 格）。", "油漆桶會潑出一大片，看到就去搶。", "走在自己的顏色上最快，走在對方的顏色上最慢。" } };
-    default: return { "排滿一橫排就會消掉。疊到頂會清空重來。", { { "^", "旋轉" }, { "h^", "按住：把這一塊暫存起來，之後再換回來" }, { "hv", "快速落下" }, { "<>", "移動，按住會連續移動" } },
+    default: return { "排滿一橫排就會消掉。疊到頂會清空重來。", { { "<>", "左右移動，按住會連續移動" }, { "^", "旋轉" }, { "hv", "加速落下" }, { "s", "直接落到底，馬上固定" }, { "S", "把這一塊暫存起來，之後再按就換回來" } },
                  { "留一直排給長條，一次消四行最賺。", "一塊接一塊連著消，分數越來越多。", "落地後還能稍微移動或旋轉，把它塞進縫裡。" } };
     }
 }
@@ -290,7 +290,7 @@ protected:
             p.setPen(Qt::white);
             p.drawText(r, Qt::AlignCenter, n);
             if (m_g->duel()) pill(p, { C::W / 2, 430 }, ruleOf(m_g->m_sport));
-            if (m_g->m_mode == PetGame::Mode::Local) pill(p, { C::W / 2, 490 }, QStringLiteral("左邊用 W A S D，右邊用方向鍵"));
+            if (m_g->m_mode == PetGame::Mode::Local) pill(p, { C::W / 2, 490 }, (m_g->m_sport == Sport::Blocks ? QStringLiteral("左邊用 W A S D、空白鍵、左 Shift，右邊用方向鍵、Enter、右 Shift") : QStringLiteral("左邊用 W A S D，右邊用方向鍵")));
             if (m_g->m_mode == PetGame::Mode::Net) pill(p, { C::W / 2, 490 }, m_g->m_me < 0 ? QStringLiteral("這一局你觀戰") : m_g->m_me ? QStringLiteral("你在右邊（藍色）") : QStringLiteral("你在左邊（橘色）"));
         }
     }
@@ -304,16 +304,32 @@ private:
     void set(QKeyEvent *e, bool on) {
         struct Map { int key; quint32 vk; int hand; bool Keys::*k; };      // 用鍵盤位置的代碼認 WASD，注音輸入法開著也能用
         static const Map map[] = { { Qt::Key_Left, 0, 1, &Keys::left }, { Qt::Key_Right, 0, 1, &Keys::right }, { Qt::Key_Up, 0, 1, &Keys::up }, { Qt::Key_Down, 0, 1, &Keys::down },
-                                   { Qt::Key_A, 'A', 0, &Keys::left }, { Qt::Key_D, 'D', 0, &Keys::right }, { Qt::Key_W, 'W', 0, &Keys::up }, { Qt::Key_S, 'S', 0, &Keys::down } };
+                                   { Qt::Key_A, 'A', 0, &Keys::left }, { Qt::Key_D, 'D', 0, &Keys::right }, { Qt::Key_W, 'W', 0, &Keys::up }, { Qt::Key_S, 'S', 0, &Keys::down },
+                                   { Qt::Key_Space, 0, 0, &Keys::drop }, { Qt::Key_Return, 0, 1, &Keys::drop }, { Qt::Key_Enter, 0, 1, &Keys::drop }, { Qt::Key_Shift, 0, 0, &Keys::hold } };
         for (const Map &m : map) {
             if (e->key() != m.key && (!m.vk || e->nativeVirtualKey() != m.vk)) continue;
-            m_held[m.hand].*m.k = on;
-            if (on) m_tapped[m.hand].*m.k = true;                 // 比一格還短的輕點也要算
+            const int who = m.key == Qt::Key_Shift && (e->nativeScanCode() & 0xff) == 0x36 ? 1 : m.hand;      // 右邊的 Shift 是另一個人的
+            m_held[who].*m.k = on;
+            if (on) m_tapped[who].*m.k = true;                 // 比一格還短的輕點也要算
             m_g->sendKeys(both(false));
             return;
         }
     }
-    static Keys merge(const Keys &a, const Keys &b) { return { a.left || b.left, a.right || b.right, a.up || b.up, a.down || b.down }; }
+    void pollShift() {                                            // 兩個 Shift 一起按時，Windows 會少送事件；直接問鍵盤
+#ifdef Q_OS_WIN
+        static const int vk[] = { VK_LSHIFT, VK_RSHIFT };
+        bool changed = false;
+        for (int i = 0; i < 2; ++i) {
+            const bool on = GetAsyncKeyState(vk[i]) & 0x8000;
+            if (on == m_held[i].hold) continue;
+            m_held[i].hold = on;
+            m_tapped[i].hold = m_tapped[i].hold || on;
+            changed = true;
+        }
+        if (changed) m_g->sendKeys(both(false));
+#endif
+    }
+    static Keys merge(const Keys &a, const Keys &b) { return { a.left || b.left, a.right || b.right, a.up || b.up, a.down || b.down, a.drop || b.drop, a.hold || b.hold }; }
     Keys hand(int i, bool taps = true) const { return taps ? merge(m_held[i], m_tapped[i]) : m_held[i]; }
     Keys both(bool taps = true) const { return merge(hand(0, taps), hand(1, taps)); }      // 一個人玩的時候兩組鍵都可以用
 
@@ -362,9 +378,9 @@ private:
         if (!focus) {
             const Keys was = both(false);
             m_held[0] = m_held[1] = Keys();
-            if (was.left || was.right || was.up || was.down) m_g->sendKeys(Keys());
+            if (was.left || was.right || was.up || was.down || was.drop || was.hold) m_g->sendKeys(Keys());
             if ((m_lost += dt) < 0.5 && m_stage == Stage::Count) grabKeys();      // 剛從選單開局：把鍵盤要過來
-        } else m_lost = 0;
+        } else { m_lost = 0; if (m_g->m_sport == Sport::Blocks) pollShift(); }
         const bool pause = !focus && !online && m_lost > 0.3;
         if (pause != m_paused) { m_paused = pause; m_pausedFor = 0; if (pause) m_sound.hush(); update(); }
         letThrough(!focus && online && m_lost > 0.3);             // 連線時人去做別的事，不要擋住他的滑鼠
@@ -380,6 +396,7 @@ private:
             if (const int n = int(std::ceil(m_count)); n < m_beep) { m_beep = n; m_sound.sfx(GameSound::Count); }
             if ((m_count -= dt) <= 0 && !m_g->remote()) m_stage = Stage::Play;
             m_count = qMax(m_count, 0.01);
+            m_tapped[0] = m_tapped[1] = Keys();                   // 倒數時按的不算，不然一開始就把方塊丟下去
             m_moved += QRect(QPoint(0, 0), size());
         } else if (m_g->remote()) {                               // 連線對打的客人：照主持人送來的畫
             m_shown = both(false);
@@ -464,7 +481,7 @@ private:
         for (const Txt &x : m_texts) add(QRectF(qBound(0.0, x.pos.x() - 200, C::W - 400), x.pos.y() - 26, 400, 52));
         // 時間、分數、按鍵、排行只有變了才重畫
         const Keys h = both(false);
-        const QVector<int> hud{ m_g->remaining(), m_g->score(), m_g->m_arena.score[0], m_g->m_arena.score[1], m_g->m_arena.golden, h.left, h.right, h.up, h.down, hasKeys(), m_hover, m_g->muted() };
+        const QVector<int> hud{ m_g->remaining(), m_g->score(), m_g->m_arena.score[0], m_g->m_arena.score[1], m_g->m_arena.golden, h.left, h.right, h.up, h.down, h.drop, h.hold, hasKeys(), m_hover, m_g->muted() };
         if (hud != m_hud || m_board != m_g->board()) {
             m_hud = hud;
             m_board = m_g->board();
@@ -693,10 +710,14 @@ private:
         const int n = h.up ? 3 : 1;
         double w = cap * 4 + (h.up ? 6 + gap * 3 : 18 + gap) + sep * n + 120 + 124;
         for (int i = 0; i < n; ++i) w += fm.horizontalAdvance(t[i]);
+        QVector<std::tuple<QVector<int>, bool, QString>> more;    // 疊方塊多兩個鍵；兩人同一台時右邊的人用 Enter
+        const Keys held = both(false);
+        if (m_g->m_sport == Sport::Blocks) more = { { m_g->m_mode == PetGame::Mode::Local ? QVector<int>{ Qt::Key_Space, Qt::Key_Return } : QVector<int>{ Qt::Key_Space }, held.drop, QStringLiteral("直接落下") }, { { Qt::Key_Shift }, held.hold, QStringLiteral("暫存") } };
+        const double word = 58;
+        for (const auto &[ks, dn, tx] : more) w += ks.size() * (word + 6) - 6 + gap + fm.horizontalAdvance(tx) + sep;
         double x = (C::W - w) / 2;
         const double y = C::Floor + 27;
         const QColor on = m_look.accent;
-        const Keys held = both(false);
         auto label = [&](const QString &v) { p.setPen(Qt::white); p.drawText(QRectF(x, y, 600, cap), Qt::AlignVCenter | Qt::AlignLeft, v); x += fm.horizontalAdvance(v) + sep; };
         auto key = [&](int k, bool down, double after) { GameArt::keycap(p, { x, y, cap, cap }, k, down, m_look.ink, on); x += cap + after; };
         key(Qt::Key_Left, held.left, 6);
@@ -706,6 +727,11 @@ private:
         if (h.up) label(t[1]);
         key(Qt::Key_Down, held.down, gap);
         label(h.up ? t[2] : t[0]);
+        for (const auto &[ks, dn, tx] : more) {
+            for (int k : ks) { GameArt::keycap(p, { x, y, word, cap }, k, dn, m_look.ink, on); x += word + 6; }
+            x += gap - 6;
+            label(tx);
+        }
         m_quit = QRectF(x, y - 2, 120, 40);
         p.setPen(Qt::NoPen);
         p.setBrush(m_hover == kClose ? m_look.accent : QColor(0, 0, 0, 90));
@@ -813,7 +839,9 @@ private:
         const Guide g = guideOf(s, solo);
         p.setFont(font(19));
         const double w = 820, rowH = 46;
-        const QString goal = QString::fromUtf8(g.goal);
+        QString goal = QString::fromUtf8(g.goal);
+        const auto mode = m_stage == Stage::Count ? m_g->m_mode : m_g->modes()[m_g->modeIndex()].first;
+        if (s == Sport::Blocks && mode == PetGame::Mode::Local) goal += QStringLiteral("\n左邊的人用 W A S D、空白鍵、左 Shift；右邊的人用方向鍵、Enter、右 Shift。");
         const double goalH = QFontMetricsF(font(19)).boundingRect(QRectF(0, 0, w - 80, 400), Qt::TextWordWrap, goal).height() + 6;
         const double h = 26 + 62 + goalH + 14 + g.moves.size() * rowH + 12 + 44 + 14 + 44 + 24;
         const QRectF card((C::W - w) / 2, (C::H - h) / 2, w, h);
@@ -834,8 +862,8 @@ private:
             double x = card.left() + 40;
             p.setFont(font(17, true));
             for (const char *c = m.first; *c; ++c) {
-                const int key = *c == '<' ? Qt::Key_Left : *c == '>' ? Qt::Key_Right : *c == '^' ? Qt::Key_Up : *c == 'v' ? Qt::Key_Down : 0;
-                if (key) { GameArt::keycap(p, { x, y + 5, 34, 34 }, key, false, m_look.ink, m_look.accent); x += 40; continue; }
+                const int key = *c == '<' ? Qt::Key_Left : *c == '>' ? Qt::Key_Right : *c == '^' ? Qt::Key_Up : *c == 'v' ? Qt::Key_Down : *c == 's' ? Qt::Key_Space : *c == 'S' ? Qt::Key_Shift : 0;
+                if (key) { const double cw = GameArt::keyword(key).isEmpty() ? 34 : 62; GameArt::keycap(p, { x, y + 5, cw, 34 }, key, false, m_look.ink, m_look.accent); x += cw + 6; continue; }
                 const QString word = *c == '+' ? QStringLiteral("加") : *c == '2' ? QStringLiteral("連點") : QStringLiteral("按住");
                 const double tw = QFontMetricsF(p.font()).horizontalAdvance(word);
                 p.setPen(m_look.muted);
@@ -1190,13 +1218,13 @@ void PetGame::scored() {
 void PetGame::pressAsBot(const Keys &k) {
 #ifdef Q_OS_WIN
     if (!m_field->hasKeys()) return;
-    const std::pair<bool Keys::*, WORD> map[] = { { &Keys::left, VK_LEFT }, { &Keys::right, VK_RIGHT }, { &Keys::up, VK_UP }, { &Keys::down, VK_DOWN } };
+    const std::pair<bool Keys::*, WORD> map[] = { { &Keys::left, VK_LEFT }, { &Keys::right, VK_RIGHT }, { &Keys::up, VK_UP }, { &Keys::down, VK_DOWN }, { &Keys::drop, VK_SPACE }, { &Keys::hold, VK_LSHIFT } };
     for (const auto &[m, vk] : map) {
         if (k.*m == m_botKeys.*m) continue;
         INPUT in{};
         in.type = INPUT_KEYBOARD;
         in.ki.wVk = vk;
-        in.ki.dwFlags = KEYEVENTF_EXTENDEDKEY | (k.*m ? 0 : KEYEVENTF_KEYUP);
+        in.ki.dwFlags = (vk == VK_SPACE || vk == VK_LSHIFT ? 0 : KEYEVENTF_EXTENDEDKEY) | (k.*m ? 0 : KEYEVENTF_KEYUP);
         SendInput(1, &in, sizeof(in));
     }
     m_botKeys = k;
@@ -1306,8 +1334,8 @@ void PetGame::onHostLine(Peer &p, const QByteArray &line) {
         rebuildBoard();
     } else if (t == "k" && p.sock == m_duelSock) {                // 對打的對手按了什麼
         const int b = o.value("k").toInt();
-        const Keys k{ bool(b & 1), bool(b & 2), bool(b & 4), bool(b & 8) };
-        for (bool Keys::*m : { &Keys::left, &Keys::right, &Keys::up, &Keys::down }) if (k.*m && !(m_netHeld.*m)) m_netTapped.*m = true;
+        const Keys k{ bool(b & 1), bool(b & 2), bool(b & 4), bool(b & 8), bool(b & 16), bool(b & 32) };
+        for (bool Keys::*m : { &Keys::left, &Keys::right, &Keys::up, &Keys::down, &Keys::drop, &Keys::hold }) if (k.*m && !(m_netHeld.*m)) m_netTapped.*m = true;
         m_netHeld = k;
     } else if (t == "quit" && p.sock == m_duelSock) {
         m_duelSock = nullptr;
@@ -1434,7 +1462,7 @@ void PetGame::duelLeft(const QString &why) {
 
 void PetGame::sendKeys(const Keys &k) {
     if (!m_active || !remote() || m_me != 1) return;
-    const int b = int(k.left) | int(k.right) << 1 | int(k.up) << 2 | int(k.down) << 3;
+    const int b = int(k.left) | int(k.right) << 1 | int(k.up) << 2 | int(k.down) << 3 | int(k.drop) << 4 | int(k.hold) << 5;
     sendLine(m_sock, QJsonObject{ { "t", "k" }, { "k", b } });
 }
 

@@ -9,7 +9,7 @@
 enum class Sport { Basket, Soccer, Badminton, Snake, Coins, Rhythm, Run, Blocks, Sumo, Paint };
 constexpr int kSportCount = 10;
 
-struct Keys { bool left = false, right = false, up = false, down = false; };
+struct Keys { bool left = false, right = false, up = false, down = false, drop = false, hold = false; };      // drop＝空白鍵、hold＝Shift，只有疊方塊用
 
 class CourtSim {
 public:
