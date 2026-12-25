@@ -2,6 +2,7 @@
 #include "color_engine.h"
 #include "paths.h"
 #include "native.h"
+#include <QCryptographicHash>
 #include <QSystemTrayIcon>
 #include <memory>
 #include <QDirIterator>
@@ -987,6 +988,7 @@ void Backend::wipeAll() {
     QFile::remove(cli.filePath("link_kinds.json"));
     QStringList files = {"accounts.json","credentials.json","cookie_status.json","course_usage.json","reports.json","network.json","settings.json","urls.txt","colors.json"};
     for (const auto &f : files) QFile::remove(filePath(f));
+    QDir(cli.filePath("profiles")).removeRecursively();      // 登入用的瀏覽器環境
     // 只刪 cookies/avatars 內的檔案，不刪資料夾本身
     for (const auto &sub : {QString("cookies"), QString("avatars")}) {
         QDir d(filePath(sub));

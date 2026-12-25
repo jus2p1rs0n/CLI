@@ -70,6 +70,7 @@ TREE: tuple[Node, ...] = (
         Node("登入 -l", "開瀏覽器登入 coolenglish 時", (
             Item("login.wait", "int", 5, "等待驗證時間", "登入時最多等你完成金鑰／雙重驗證幾分鐘，超過就放棄（什麼都不存）", lo=1, hi=30, step=1, unit="分"),
             Item("login.autoconfirm", "bool", True, "代按「繼續」", "你完成金鑰驗證後，Google 頁面的「繼續／完成」由程式代按；關掉就自己按"),
+            Item("login.keep_profile", "bool", True, "記住登入環境", "每個帳號用自己固定的瀏覽器環境登入，Google 記得這台電腦，下次通常不用再驗證；公用電腦請關掉（下次登入時會刪掉該帳號留下的環境）"),
         )),
     )),
     Node("課程與連結", "cool -g、cool -k", (

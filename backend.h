@@ -347,6 +347,7 @@ private:
     bool syncFromCli();
     void syncToCli();
     void removeCliAccount(const QString &email);
+    void removeLoginProfile(const QString &email);
     bool syncCliColors(bool initial);
     void writeCliColors();
     QString defaultCliColor(const QString &key) const;

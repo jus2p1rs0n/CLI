@@ -41,7 +41,7 @@ ALLOWED_DIRS = ("app/", "cli/", "qml/", "xterm/", "assets/")
 ALLOWED_FILES = {"setup-app.bat", "setup-cli.bat", "setup.ps1", "使用說明.txt", "manifest.json", "LICENSE", "THIRD_PARTY_NOTICES.md"}
 # 個人資料：就算更新包裡有，也絕不寫入
 PROTECTED = re.compile(r"(^|/)(accounts\.json|credentials\.json|urls\.txt|colors\.json|link_kinds\.json|cli_settings\.json|"
-                       r"focus_log\.json|reports\.json|\.cool_passwd|cookies|avatars|__pycache__)(/|$)|\.pyc$")
+                       r"focus_log\.json|reports\.json|\.cool_passwd|cookies|avatars|profiles|__pycache__)(/|$)|\.pyc$")
 
 
 class UpdateError(Exception):

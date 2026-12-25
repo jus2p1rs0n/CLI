@@ -270,6 +270,7 @@ void Backend::clearCookies() {
         QJsonObject o = raw.at(i).toObject();
         QString ck = o.value("cookie_file").toString();
         if (!ck.isEmpty() && underDir(filePath("cookies"), cookiePathFor(ck))) QFile::remove(cookiePathFor(ck));
+        removeLoginProfile(o.value("email").toString());
         o["cookieStatus"] = "expired"; o["cookieExpiredAt"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
         raw.replace(i, o);
     }
@@ -857,7 +858,14 @@ void Backend::syncToCli() {
     if (cli != orig) Native::atomicWrite(QDir(dir).filePath("accounts.json"), QJsonDocument(cli).toJson(QJsonDocument::Indented));
 }
 
+// 命令列版登入時用的固定瀏覽器環境（Google 的登入狀態在裡面）；資料夾名稱的算法在 cli/paths.py 的 profile_path()
+void Backend::removeLoginProfile(const QString &email) {
+    const QByteArray key = QCryptographicHash::hash(email.trimmed().toLower().toUtf8(), QCryptographicHash::Sha256).toHex().left(16);
+    QDir(QDir(cliDir()).filePath(QStringLiteral("profiles/") + QString::fromLatin1(key))).removeRecursively();
+}
+
 void Backend::removeCliAccount(const QString &email) {
+    removeLoginProfile(email);
     QString dir = cliDir();
     QFile f(QDir(dir).filePath("accounts.json"));
     if (!f.open(QIODevice::ReadOnly)) return;

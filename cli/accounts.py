@@ -196,6 +196,8 @@ class AccountManager:
                     break
             except Exception:
                 continue
+        if not remove_profile(acc["email"]):
+            note("WARN", "登入環境刪不乾淨（瀏覽器可能還開著），關掉瀏覽器後可手動刪除：" + str(profile_path(acc["email"])))
         self.accounts.remove(acc)
         self._save()
         return True, acc

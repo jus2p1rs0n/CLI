@@ -175,6 +175,26 @@ def launch_browser(playwright, headless: bool):
         raise RuntimeError("找不到可用瀏覽器（Edge / Chrome / Playwright Chromium）：" + " | ".join(errors))
 
 
+def open_login_context(playwright, headless: bool, profile=None):
+    """開登入用的瀏覽器，回傳 (關閉用的物件, context, 是否用了固定環境)。
+    profile 是資料夾：Google 的登入狀態和「信任這台裝置」都留在裡面，下次不用從頭驗證。
+    環境打不開（例如上一個登入視窗還開著）就改用一次性的，不讓登入整個失敗。"""
+    size = {} if headless else {"no_viewport": True}
+    if profile is not None:
+        channel = installed_browser_channel()
+        folder = profile / (channel or "chromium")       # 不同瀏覽器的環境不能共用
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            context = playwright.chromium.launch_persistent_context(
+                str(folder), headless=headless, args=["--disk-cache-size=20000000"],
+                **({"channel": channel} if channel else {}), **size)
+            return context, context, True
+        except Exception:
+            pass
+    browser = launch_browser(playwright, headless=headless)
+    return browser, browser.new_context(**size), False
+
+
 def attach_context_logging(context) -> None:
     """Capture network request/response metadata and safe text payloads."""
     if not gui_logging_enabled():       # 沒有人要看就完全不掛監聽，也省下讀取回應本文的成本

@@ -44,7 +44,7 @@ if (Test-Path (Join-Path $root 'THIRD_PARTY_NOTICES.md')) { Copy-Item (Join-Path
 
 # ── 自我檢查：發佈資料夾裡不該出現的東西 ──
 $bad = Get-ChildItem $out -Recurse -Force | Where-Object {
-    $_.FullName -match '\\(CMakeFiles|\.qt|qmltooling|__pycache__|cookies|avatars)(\\|$)|_autogen|\\(accounts|credentials|urls|colors|link_kinds|cli_settings|focus_log|reports)\.(json|txt)$|\.cool_passwd$|\.(pdb|ilk|obj|ninja|cmake|log|out|pyc|cpp)$|cooltest|test\.html|build\.ninja|\.full\.ttf$'
+    $_.FullName -match '\\(CMakeFiles|\.qt|qmltooling|__pycache__|cookies|avatars|profiles)(\\|$)|_autogen|\\(accounts|credentials|urls|colors|link_kinds|cli_settings|focus_log|reports)\.(json|txt)$|\.cool_passwd$|\.(pdb|ilk|obj|ninja|cmake|log|out|pyc|cpp)$|cooltest|test\.html|build\.ninja|\.full\.ttf$'
 }
 if ($bad) { $bad | ForEach-Object { Write-Host "不該出現：$($_.FullName)" -ForegroundColor Red }; throw '發佈資料夾含有開發或個人檔案' }
 

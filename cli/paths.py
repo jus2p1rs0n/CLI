@@ -31,6 +31,7 @@ def _base_dir() -> Path:
 
 _BASE = _base_dir()
 COOKIE_DIR = _BASE / "cookies"
+PROFILE_DIR = _BASE / "profiles"          # 每個帳號一個登入用的瀏覽器環境
 ACCOUNTS_FILE = _BASE / "accounts.json"
 LEGACY_COOKIE = PROJECT_DIR / "cookies.txt"
 COLORS_FILE = _BASE / "colors.json"
@@ -92,6 +93,16 @@ def _sanitize_filename(name: str, max_len: int = 80) -> str:
     if safe.startswith("-"):
         safe = "_" + safe
     return safe
+
+def profile_path(email: str) -> Path:
+    """這個帳號的登入環境。桌面程式 removeCliAccount() 用同樣的算法找到它來刪，兩邊要一起改。"""
+    return PROFILE_DIR / hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()[:16]
+
+def remove_profile(email: str) -> bool:
+    """刪掉登入環境；回傳是否已經不在了（瀏覽器還開著時會刪不掉）。"""
+    path = profile_path(email)
+    shutil.rmtree(path, ignore_errors=True)
+    return not path.exists()
 
 # HTTP 請求使用的固定 User-Agent（不做任何版本或硬體探測）
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"

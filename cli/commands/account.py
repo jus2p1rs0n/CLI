@@ -6,7 +6,7 @@ from ..colors import *
 from ..security import *
 from ..accounts import *
 from ..ui import *
-from ..playwright_log import attach_context_logging, launch_browser
+from ..playwright_log import attach_context_logging, open_login_context
 from ..modifiers import get_current as _current_mods
 from .. import settings as _cfg
 from .urls import load_course_groups, load_urls, save_course_groups, _arrow_pick, _is_windows_tty
@@ -75,6 +75,55 @@ def _press_confirm(page, pressed: set) -> None:
             pressed.add((u.hostname, u.path))
     except Exception:
         pass
+
+
+class _Done(Exception):
+    """Google 還記得帳號，密碼那一步整段跳過。"""
+
+
+def _open_google(page, context, link, email: str) -> None:
+    """前往 Google 登入，並指名是哪個帳號：登入環境裡就算還有別的 Google 帳號，也不會拿錯。"""
+    from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+    try:
+        reply = context.request.get(urljoin(page.url, link.get_attribute("href")), max_redirects=0, timeout=20000)
+        u = urlsplit(reply.headers.get("location", ""))
+        if (u.hostname or "").startswith("accounts.google."):
+            query = [(k, v) for k, v in parse_qsl(u.query, keep_blank_values=True) if k != "login_hint"]
+            page.goto(urlunsplit(u._replace(query=urlencode(query + [("login_hint", email)]))),
+                      wait_until="domcontentloaded", timeout=25000)
+            return
+    except Exception:
+        pass
+    link.click()
+
+
+def _google_stage(page, email: str, seconds: int = 20) -> str:
+    """Google 停在哪一步：site＝已經回到網站、password、email，或 other（要使用者自己處理的驗證）。"""
+    pressed: set = set()
+    on_site = 0
+    for _ in range(seconds * 2):
+        try:
+            if _is_logged_in(page):
+                return "site"
+            on_site = on_site + 1 if _on_site(page.url) else 0
+            if on_site >= 6:                    # 回到網站了，但停在綁定或補資料的頁面，後面的步驟會處理
+                return "site"
+            if page.locator('input[name="Passwd"][type="password"]').is_visible():
+                return "password"
+            if page.locator("#identifierId").is_visible():
+                return "email"
+            row = page.locator(f'[data-identifier="{email.lower()}" i]')
+            if row.count() > 0 and row.first.is_visible():
+                row.first.click(timeout=2000)
+            else:
+                _press_confirm(page, pressed)
+        except Exception:
+            pass
+        try:
+            page.wait_for_timeout(500)
+        except Exception:
+            break
+    return "other"
 
 
 def _wait_for_login(page, seconds: int | None = None) -> bool:
@@ -245,8 +294,10 @@ def cmd_login(mgr: AccountManager, args: list[str] | None = None):
                     password = stored
                     note("INFO", "已透過 sudo 解密並自動帶入密碼，無需再次輸入")
                 else:
-                    password = getpass.getpass(f"密碼（{username}）: ")
-                    if not password:
+                    keep = _cfg.get("login.keep_profile") and profile_path(username).is_dir()
+                    hint = "，上次的 Google 登入還在的話可直接 Enter" if keep else ""
+                    password = getpass.getpass(f"密碼（{username}{hint}）: ")
+                    if not password and not keep:
                         note("WARN", "已取消")
                         return
 
@@ -279,21 +330,34 @@ def cmd_login(mgr: AccountManager, args: list[str] | None = None):
 
     pwd_for_save = password
 
+    profile = profile_path(username)
+    if not _cfg.get("login.keep_profile"):
+        remove_profile(username)
+        profile = None
+    returning = profile is not None and profile.is_dir()
+
     status_line("啟動瀏覽器", "WORK")
     with sync_playwright() as p:
         try:
             show_browser = _mods.show
-            browser = launch_browser(p, headless=not show_browser)
+            browser, context, kept = open_login_context(p, not show_browser, profile)
         except Exception as e:
             note("WARN", f"Playwright 瀏覽器啟動失敗（{e}），改用 headless=True")
-            browser = launch_browser(p, headless=True)
-        context = browser.new_context(**({"no_viewport": True} if show_browser else {}))
+            show_browser = False
+            browser, context, kept = open_login_context(p, True, profile)
         attach_context_logging(context)
-        page = context.new_page()
+        if kept:
+            # 只留 Google 的登入狀態；網站本身每次都重新登入，才拿得到新的 cookie
+            context.clear_cookies(domain=re.compile(r"(^|\.)coolenglish\.edu\.tw$"))
+        page = context.pages[0] if context.pages else context.new_page()
         status_line("啟動瀏覽器", "OK")
+        if profile is not None and not kept:
+            note("WARN", "這個帳號的登入環境打不開（可能還有登入視窗開著），這次改用一次性的環境")
+        elif returning:
+            note("INFO", "使用這個帳號上次的登入環境")
 
         def show_browser_for_interaction(reason: str) -> bool:
-            nonlocal browser, context, page, show_browser
+            nonlocal browser, context, page, show_browser, kept
             if show_browser:
                 return True
             note("NOTICE", f"{reason}，切換為可見瀏覽器供你完成操作")
@@ -301,10 +365,10 @@ def cmd_login(mgr: AccountManager, args: list[str] | None = None):
                 state = context.storage_state()
                 current_url = page.url
                 browser.close()
-                browser = launch_browser(p, headless=False)
-                context = browser.new_context(storage_state=state, no_viewport=True)
+                browser, context, kept = open_login_context(p, False, profile)
+                context.add_cookies(state["cookies"])      # 關掉瀏覽器會丟掉驗證進行中的暫時 cookie，補回去
                 attach_context_logging(context)
-                page = context.new_page()
+                page = context.pages[0] if context.pages else context.new_page()
                 page.goto(current_url, wait_until="domcontentloaded", timeout=20000)
                 show_browser = True
                 status_line("切換可見瀏覽器", "OK")
@@ -341,8 +405,9 @@ def cmd_login(mgr: AccountManager, args: list[str] | None = None):
 
         status_line("點擊 Google 登入", "WORK")
         try:
-            google_link.first.click()
+            _open_google(page, context, google_link.first, username)
             page.wait_for_load_state("domcontentloaded")
+            stage = _google_stage(page, username)
         except Exception as e:
             status_line("點擊 Google 登入", "FAILED")
             note("ERR", f"點擊後導頁失敗：{e}")
@@ -353,41 +418,49 @@ def cmd_login(mgr: AccountManager, args: list[str] | None = None):
             return
         status_line("點擊 Google 登入", "OK")
 
-        status_line("輸入 Google 帳號", "WORK")
-        try:
-            email_input = page.locator("#identifierId")
-            email_input.wait_for(state="visible", timeout=15000)
-            email_input.wait_for(state="visible", timeout=5000)
-            for _ in range(5):
-                if email_input.is_enabled() and email_input.is_editable():
-                    break
-                page.wait_for_timeout(400)
-            email_input.click(timeout=5000)
-            email_input.fill(username)
-            for _ in range(3):
-                try:
-                    if email_input.input_value(timeout=2000) == username:
+        if stage == "site":
+            note("INFO", "Google 還記得這個帳號，不用再輸入密碼")
+        if stage == "email":
+            status_line("輸入 Google 帳號", "WORK")
+            try:
+                email_input = page.locator("#identifierId")
+                email_input.wait_for(state="visible", timeout=15000)
+                email_input.wait_for(state="visible", timeout=5000)
+                for _ in range(5):
+                    if email_input.is_enabled() and email_input.is_editable():
                         break
+                    page.wait_for_timeout(400)
+                email_input.click(timeout=5000)
+                email_input.fill(username)
+                for _ in range(3):
+                    try:
+                        if email_input.input_value(timeout=2000) == username:
+                            break
+                    except Exception:
+                        pass
+                    page.wait_for_timeout(300)
+                    email_input.fill(username)
+                if email_input.input_value(timeout=2000) != username:
+                    raise RuntimeError("帳號欄位驗證失敗，可能是頁面尚未就緒")
+                page.locator("#identifierNext").click()
+            except Exception as e:
+                status_line("輸入 Google 帳號", "FAILED")
+                note("ERR", f"找不到帳號輸入框或填入失敗：{e}")
+                try:
+                    browser.close()
                 except Exception:
                     pass
-                page.wait_for_timeout(300)
-                email_input.fill(username)
-            if email_input.input_value(timeout=2000) != username:
-                raise RuntimeError("帳號欄位驗證失敗，可能是頁面尚未就緒")
-            page.locator("#identifierNext").click()
-        except Exception as e:
-            status_line("輸入 Google 帳號", "FAILED")
-            note("ERR", f"找不到帳號輸入框或填入失敗：{e}")
-            try:
-                browser.close()
-            except Exception:
-                pass
-            return
-        status_line("輸入 Google 帳號", "OK")
+                return
+            status_line("輸入 Google 帳號", "OK")
 
-        _skip_password = False
-        status_line("等待密碼輸入框", "WORK")
+        _skip_password = stage == "site"
+        if not _skip_password:
+            status_line("等待密碼輸入框", "WORK")
         try:
+            if _skip_password:
+                raise _Done
+            if not password:
+                raise RuntimeError("這次沒有輸入密碼，而 Google 要求重新輸入")
             password_input = page.locator('input[name="Passwd"][type="password"]')
             password_input.wait_for(state="visible", timeout=20000)
             for _ in range(10):
@@ -399,6 +472,8 @@ def cmd_login(mgr: AccountManager, args: list[str] | None = None):
                 page.wait_for_timeout(500)
             page.wait_for_timeout(800)
             password_input.click(timeout=5000)
+        except _Done:
+            pass
         except Exception as e:
             status_line("等待密碼輸入框", "FAILED")
             if show_browser_for_interaction("偵測到額外登入驗證"):

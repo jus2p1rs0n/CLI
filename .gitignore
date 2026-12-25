@@ -23,6 +23,7 @@ CMakeFiles/
 cli/accounts.json
 cli/cookies/
 cli/avatars/
+cli/profiles/
 cli/urls.txt
 cli/colors.json
 cli/credentials.json
