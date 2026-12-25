@@ -2034,11 +2034,11 @@ void PetDash::pageGames() {
     label(QStringLiteral("累積積分"), QString::number(g->points()));
     m_y += 4;
     rule();
-    auto games = [&](auto run) {                                  // 八種遊戲，一排四個
+    auto games = [&](auto run) {                                  // 十種遊戲，一排四個
         const int bw = (kInner - 18) / 4;
         for (int i = 0; i < kSportCount; ++i)
             button(QRect(kPad + i % 4 * (bw + 6), m_y + i / 4 * 36, bw, 30), PetGame::sportName(PetGame::Sport(i)), [run, i] { run(PetGame::Sport(i)); });
-        m_y += 76;
+        m_y += (kSportCount + 3) / 4 * 36 + 4;
     };
     if (g->active()) {
         m_y += text(QStringLiteral("%1 進行中　剩 %2 秒　分數 %3").arg(PetGame::sportName(g->sport())).arg(g->remaining()).arg(g->score()), kPad, kInner, 13, kInk, true);

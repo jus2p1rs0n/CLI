@@ -1,6 +1,7 @@
 #include "petgame.h"
 #include "arenaview.h"
 #include "deskpet.h"
+#include "gamesound.h"
 #include "petdash.h"
 
 #include <QApplication>
@@ -24,7 +25,8 @@
 
 namespace {
 constexpr int kMaxPeers = 7;
-constexpr int kProtocol = 3;                 // 3＝加入雙人對打與新遊戲；規則不同的版本不能一起玩
+constexpr int kCols = 5;                     // 選單一排幾種遊戲
+constexpr int kProtocol = 4;                 // 4＝衝刺、長音、暫存、相撲與塗地盤；規則不同的版本不能一起玩
 constexpr double kPauseLimit = 180;          // 暫停太久就自動結束
 using C = CourtSim;
 
@@ -36,35 +38,72 @@ QString clean(QString n) {
 struct Hint { const char *move, *up, *down; };               // up 是空的＝四個鍵同一種用途
 Hint hintOf(Sport s, bool solo) {
     switch (s) {
-    case Sport::Basket: return { "跑", "跳", "按住集氣，放開投籃" };
-    case Sport::Soccer: return solo ? Hint{ "帶球跑", "按住放開，踢高球", "按住放開，踢低球" } : Hint{ "跑", "跳起來頂球", "踢球，按著前進踢平射" };
+    case Sport::Basket: return { "跑，連點兩下衝刺", "跳", solo ? "按住集氣，放開投籃" : "投籃，防守時抄球" };
+    case Sport::Soccer: return solo ? Hint{ "帶球跑", "按住放開，踢高球", "按住放開，踢低球" } : Hint{ "跑，連點兩下衝刺", "跳", "踢球，方向不同踢法不同" };
     case Sport::Badminton: return { "跑位，擊球時控制落點", "高遠球", "殺球、平抽球" };
-    case Sport::Snake: return { "轉彎，吃蘋果，不要撞到", nullptr, nullptr };
-    case Sport::Coins: return solo ? Hint{ "跑", "跳", "穿過平台往下" } : Hint{ "跑", "跳", "往下，空中按是踩人" };
-    case Sport::Rhythm: return { "箭頭落到框框時按下同一個方向", nullptr, nullptr };
-    case Sport::Run: return { "煞車、衝刺", "跳過欄架", "蹲過橫桿" };
-    default: return { "移動", "旋轉", "快速落下" };
+    case Sport::Snake: return { "轉彎，按住前進的方向會加速", nullptr, nullptr };
+    case Sport::Coins: return solo ? Hint{ "跑，連點兩下衝刺", "跳", "穿過平台往下" } : Hint{ "跑，衝刺可以撞人", "跳", "往下，空中按是踩人" };
+    case Sport::Rhythm: return { "箭頭落到框框時按下，有尾巴的要按住", nullptr, nullptr };
+    case Sport::Run: return { "煞車、衝刺", "跳過欄架和水窪", "蹲過橫桿" };
+    case Sport::Sumo: return { "移動", "跳", "按住蓄力，放開衝撞" };
+    case Sport::Paint: return { "走過的地方變成你的顏色", nullptr, nullptr };
+    default: return { "移動", "旋轉，按住是暫存", "快速落下" };
     }
 }
 QString ruleOf(Sport s) {
+    const int t = Arena::target(s);
     switch (s) {
-    case Sport::Basket: return QStringLiteral("拿著球被對方碰到，就換對方投。先得 11 分贏");
-    case Sport::Soccer: return QStringLiteral("自己攻也自己守，先進 5 球贏");
-    case Sport::Badminton: return QStringLiteral("贏的人發球，先得 7 分贏");
-    case Sport::Snake: return QStringLiteral("撞到牆或蛇身，對方加 3 分。先得 20 分贏");
-    case Sport::Coins: return QStringLiteral("踩到對方會掉金幣，寶石算 5 枚。時間到，多的贏");
+    case Sport::Basket: return QStringLiteral("被貼住太久球會被抄走。過半場外投算 3 分，先得 %1 分贏").arg(t);
+    case Sport::Soccer: return QStringLiteral("能量滿了，下一次平射就是必殺球。先進 %1 球贏").arg(t);
+    case Sport::Badminton: return QStringLiteral("來回 10 拍以上，那一分算 2 分。先得 %1 分贏").arg(t);
+    case Sport::Snake: return QStringLiteral("撞到牆或蛇身，對方加 3 分。先得 %1 分贏").arg(t);
+    case Sport::Coins: return QStringLiteral("踩到或撞到對方會掉金幣。時間到，多的贏");
     case Sport::Rhythm: return QStringLiteral("連續按對 12 個會干擾對方。時間到，分數高的贏");
     case Sport::Run: return QStringLiteral("吃到星星，對方前面會多一個欄架。先跑完 550 公尺贏");
-    default: return QStringLiteral("一次消兩行以上會送給對方。時間到，分數高的贏");
+    case Sport::Sumo: return QStringLiteral("把對方推下擂台得 1 分，擂台會越縮越小。先得 %1 分贏").arg(t);
+    case Sport::Paint: return QStringLiteral("走過的格子變成你的顏色，圍起來的整塊都算。時間到，多的贏");
+    default: return QStringLiteral("一次消越多、連著消越久，送給對方的越多。時間到，分數高的贏");
     }
 }
 
+// 玩法說明卡。keys：< > ^ v 是方向鍵，+ 是同時按，2 是連點兩下，h 是按住
+struct Guide { const char *goal; QVector<QPair<const char *, const char *>> moves; QVector<const char *> tips; };
+Guide guideOf(Sport s, bool solo) {
+    switch (s) {
+    case Sport::Basket:
+        if (solo) return { "撿球、投進任何一邊的籃框，60 秒內得越多分越好。", { { "<>", "跑去撿球，朝哪邊就投哪邊" }, { "hv", "集氣，白條走到綠色區時放開，一定進" }, { "^", "跳起來再投，或在籃下按 ↓ 灌籃" }, { "2>", "衝刺追球" } },
+                           { "過半場外投算 3 分。", "連進三球會手感火熱，每球多 1 分。", "進五球之後籃框會開始移動。" } };
+        return { "拿著球就進攻，沒拿球就防守。被貼住時紅圈會變滿，滿了球就換對方。", { { "hv", "投籃：白條走到綠色區時放開，一定進" }, { "v", "防守時伸手抄球，紅圈漲得更快" }, { "2>", "衝刺，衝刺中不會被抄" }, { "^", "跳起來投，或跳起來攔對方的球" } },
+                 { "剛出手的球要跳起來才攔得到。", "伸手揮空會慢下來，靠近一點再按。", "紅圈漲起來時衝刺或跳開，它會慢慢退掉。", "連進三球會手感火熱，每球多 1 分。" } };
+    case Sport::Soccer:
+        if (solo) return { "帶球到射程內，看守門員站著還是跳起來，選高球或低球。", { { "<>", "帶球跑" }, { "h^", "踢高球，守門員站著時用" }, { "hv", "踢低球，守門員跳起來時用" } }, { "守門員蹲下就是準備跳了，這時踢低球。", "遠射進球多 1 分，連進三球再多 1 分。" } };
+        return { "把球踢進對面的球門，也要自己守門。球下面的能量條滿了會踢出必殺球。", { { ">+v", "往前踢：平射" }, { "v", "原地踢：高吊過頭" }, { "<+v", "往後踢：把球挑高給自己" }, { "^+v", "跳起來踢：凌空抽射" }, { "2>", "衝刺追球或回防" } },
+                 { "先把球挑高，再跳起來抽射，對手很難擋。", "落後兩球時，能量會漲得比較快。", "用身體擋必殺球會被撞飛，但守得住。" } };
+    case Sport::Badminton: return { "球要在落地前打過網。先跑到地上的圈圈裡，再按擊球。", { { "^", "高遠球，低的球用這個接" }, { "v", "球高的時候殺球，球低的時候平抽" }, { ">+^", "按著前進：打到後場" }, { "<+^", "按著後退：放短球" }, { "2>", "墊步衝過去救球" } },
+                 { "站在球的正下方殺球會是重殺，快很多。", "對手站前面就打後場，站後面就放短球。", "亂揮會來不及收拍，看準了再按。" } };
+    case Sport::Snake: return { "吃蘋果變長得分，不要撞到牆或蛇身。", { { "<>^v", "轉彎" }, { "h>", "按住前進的方向：加速，但會慢慢變短" } },
+                 { "快撞到時會多給你一點時間，趕快轉彎。", "金蘋果加 3 分，過幾秒就不見。", "加速衝到對方前面，讓他撞上你的身體。" } };
+    case Sport::Coins: return { solo ? "在平台上搶金幣，躲開掉下來的炸彈。寶石算 5 枚。" : "在平台上搶金幣，躲開炸彈，也可以踩對方讓他掉錢。寶石算 5 枚。", { { "^", "跳，按越久跳越高" }, { "v", "穿過平台往下，空中按是用力往下踩" }, { "2>", "衝刺，可以撞掉對方的金幣" } },
+                 { "寶石只會出現在最上面的平台。", "磁鐵會把附近的金幣吸過來，拿到就往金幣多的地方跑。", "最後 15 秒金幣加倍，先佔好位置。" } };
+    case Sport::Rhythm: return { "音樂響起後，箭頭落到最下面的框框時按同一個方向。", { { "<v^>", "四個方向對應四條線" }, { "hv", "有尾巴的箭頭要按住，直到尾巴走完" } },
+                 { "跟著鼓聲按，比用眼睛看更準。", "連擊 10 個以上每個多 1 分，30 個以上多 2 分。", "沒有箭頭時不要亂按，連擊會斷。" } };
+    case Sport::Run: return { solo ? "60 秒內跑得越遠越好。" : "先跑完 550 公尺的贏。", { { "^", "跳過欄架、水窪，也用來吃星星" }, { "v", "蹲過橫桿，空中按會快速落地" }, { "h>", "衝刺，會用掉體力" }, { "<", "煞車" } },
+                 { "越靠近障礙才跳或才蹲，動作越漂亮，會補體力。", "體力留到直線再衝刺。", "輕點 ↑ 是小跳，落地比較快，適合連續兩個欄架。" } };
+    case Sport::Sumo: return { "把對方推下擂台。擂台會慢慢變小，站在邊緣很危險。", { { "hv", "蓄力，放開就往前衝撞，按越久越用力" }, { "v", "對方衝過來的瞬間按下：把他彈回去" }, { "^", "跳過對方的衝撞，或踩他的頭" }, { "<>", "移動，被推之後要自己煞住" } },
+                 { "對撞時蓄力多的人贏。", "蹲著蓄力時比較不容易被推遠。", "踩到頭會讓對方暈一下，趁機衝撞。" } };
+    case Sport::Paint: return { "走過的格子變成你的顏色，時間到時顏色多的贏。", { { "<>^v", "按住就一直走" } },
+                 { "繞一小圈圍起來，裡面會整塊變成你的（最多 24 格）。", "油漆桶會潑出一大片，看到就去搶。", "走在自己的顏色上最快，走在對方的顏色上最慢。" } };
+    default: return { "排滿一橫排就會消掉。疊到頂會清空重來。", { { "^", "旋轉" }, { "h^", "按住：把這一塊暫存起來，之後再換回來" }, { "hv", "快速落下" }, { "<>", "移動，按住會連續移動" } },
+                 { "留一直排給長條，一次消四行最賺。", "一塊接一塊連著消，分數越來越多。", "落地後還能稍微移動或旋轉，把它塞進縫裡。" } };
+    }
+}
 }
 
 // ───────────────────────── 場地：蓋在桌面上的透明視窗，負責鍵盤與畫面 ─────────────────────────
 class GameField : public QWidget {
 public:
     enum class Stage { Off, Pick, Count, Play };
+    enum Foot { FootStart, FootHow, FootClose };
 
     explicit GameField(PetGame *g) : m_g(g) {
         setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool | Qt::NoDropShadowWindowHint);
@@ -106,12 +145,25 @@ public:
         m_parts.clear();
         m_texts.clear();
         m_since.start();
+        m_guard = 700;
         m_last.start();
         m_look = m_g->m_pet->menuLook();
         m_back = QPixmap();
         m_moved = QRegion();
         m_hud.clear();
-        if (s == Stage::Pick) { m_pick = int(m_g->m_sport); m_row = 1 + m_pick / 4; m_hover = -1; }
+        m_guide = false;
+        m_beep = 4;
+        m_music = false;
+        m_sound.setMuted(m_g->muted());
+        if (s == Stage::Pick) { m_pick = int(m_g->m_sport); m_row = 1 + m_pick / kCols; m_hover = -1; m_foot = FootStart; }
+        if (s == Stage::Count) {
+            const QByteArray seen = "gameSeen4_" + PetGame::sportKey(m_g->m_sport).toLatin1() + (m_g->duel() ? "" : "_solo");
+            if (m_g->m_mode != PetGame::Mode::Net && !m_g->hosting() && !m_g->joined() && !m_g->m_bot && !m_g->m_pet->setting(seen.constData(), false).toBool()) {      // 第一次玩：先看玩法，準備好再開始
+                m_guide = true;
+                m_g->m_pet->setSetting(seen.constData(), true);
+            }
+            if (m_g->useArena() && m_g->m_sport == Sport::Rhythm) m_sound.setSong(Arena::chart(m_g->m_seed, m_g->m_arena.left), m_g->m_arena.left);
+        }
         m_view.me = m_g->m_me;
         setCursor(Qt::ArrowCursor);
         setGeometry(a);
@@ -124,13 +176,22 @@ public:
     void close() {
         m_stage = Stage::Off;
         m_timer.stop();
+        m_sound.close();
         m_result.clear();
         hide();
     }
     void setResult(const QStringList &lines) { m_result = lines; }
+    void ending(int won) { m_sound.hush(); m_sound.sfx(won > 0 ? GameSound::Win : won < 0 ? GameSound::Lose : GameSound::Big); }
+    void toggleSound() {
+        m_g->setMuted(!m_g->muted());
+        m_sound.setMuted(m_g->muted());
+        m_sound.sfx(GameSound::Good);
+        m_hud.clear();
+        if (m_stage == Stage::Pick || m_guide) update();
+    }
     void remoteState(const QVector<Arena::Event> &events) {       // 主持人送來新的一格
         if (m_stage == Stage::Count) { m_stage = Stage::Play; update(); }
-        for (const auto &e : events) pop(e.text, e.at, e.good, e.big);
+        for (const auto &e : events) pop(e);
     }
     bool hasKeys() const {                                        // 開賽時搶不到前景，Qt 仍會以為自己是使用中，所以直接問系統
 #ifdef Q_OS_WIN
@@ -160,9 +221,11 @@ protected:
     void keyPressEvent(QKeyEvent *e) override {
         if (e->isAutoRepeat()) return;
         const int k = e->key();
-        if (k == Qt::Key_Escape) { m_g->stop(); return; }
+        if (k == Qt::Key_Escape) { if (m_guide && m_stage == Stage::Pick) { m_guide = false; update(); } else m_g->stop(); return; }
+        if (k == Qt::Key_M || e->nativeVirtualKey() == 'M') { toggleSound(); return; }
+        if (m_guide) { if (m_since.elapsed() > 500) closeGuide(); return; }
         if (m_stage == Stage::Pick) {
-            if (m_since.elapsed() < 700) return;                  // 時間到的那一刻手還在按，不要誤開下一局
+            if (m_since.elapsed() < m_guard) return;                  // 時間到的那一刻手還在按，不要誤開下一局
             pickKey(k);
             update();
             return;
@@ -178,7 +241,7 @@ protected:
         if (h == m_hover) return;
         m_hover = h;
         if (m_stage == Stage::Pick) {
-            if (h >= kGame0 && h < kGame0 + kSportCount) { m_pick = h - kGame0; m_row = 1 + m_pick / 4; }
+            if (h >= kGame0 && h < kGame0 + kSportCount) { m_pick = h - kGame0; m_row = 1 + m_pick / kCols; }
             update();
         }
     }
@@ -186,12 +249,15 @@ protected:
         if (e->button() != Qt::LeftButton) return;
         const int h = hit(e->position());
         if (m_paused) { grabKeys(); return; }
+        if (h == kSound) { toggleSound(); return; }
+        if (m_guide) { if (m_since.elapsed() > 350) closeGuide(); return; }
         if (m_stage == Stage::Pick) {
             if (!hasKeys()) grabKeys();
-            if (m_since.elapsed() < 350 || h < 0) return;
+            if (m_since.elapsed() < m_guard / 2 || h < 0) return;
             if (h < kGame0) chooseMode(h);
-            else if (h < kStart) { m_pick = h - kGame0; m_row = 1 + m_pick / 4; go(); }
+            else if (h < kStart) { m_pick = h - kGame0; m_row = 1 + m_pick / kCols; go(); }
             else if (h == kStart) go();
+            else if (h == kHow) openGuide();
             else { m_g->stop(); return; }
             update();
         } else if (h == kClose) m_g->stop();
@@ -210,10 +276,11 @@ protected:
         for (const QRect &r : e->region()) p.drawPixmap(QRectF(r), m_back, QRectF(QPointF(r.topLeft()) * dpr, QSizeF(r.size()) * dpr));
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         p.setTransform(world);
-        if (m_stage == Stage::Pick) { drawPick(p); return; }
+        if (m_stage == Stage::Pick) { if (m_guide) drawGuide(p, Sport(m_pick), m_g->modes()[m_g->modeIndex()].first == PetGame::Mode::Solo); else drawPick(p); return; }
         drawPlay(p);
         const QRegion &dirty = e->region();
         if (dirty.intersects(world.mapRect(kTop.adjusted(0, 0, 0, 250)).toAlignedRect()) || dirty.intersects(world.mapRect(QRectF(0, C::Floor + 16, C::W, 60)).toAlignedRect())) drawHud(p);
+        if (m_guide) { drawGuide(p, m_g->m_sport, !m_g->duel()); return; }
         if (m_stage == Stage::Count) {
             p.setFont(font(150, true));
             const QRectF r(0, 190, C::W, 200);
@@ -260,10 +327,26 @@ private:
 #endif
     }
 
-    void pop(const QString &text, const QPointF &at, bool good, bool big) {
-        m_texts.push_back({ caption(text, good), at + QPointF(0, -46), 1.3 });
+    void pop(const Arena::Event &e) {
+        const bool song = m_g->useArena() && m_g->m_sport == Sport::Rhythm;      // 按對了旋律自己會響，不要再疊音效
+        using G = GameSound;
+        static const G::Sfx byCue[] = { G::Good, G::Jump, G::Dash, G::Hit, G::Bounce, G::Smash, G::Tick, G::Tick };
+        if (e.cue == Arena::Auto) { if (!song || e.big) m_sound.sfx(!e.good ? G::Bad : e.big ? G::Big : G::Good); }
+        else if (e.cue != Arena::Quiet && !(song && e.cue == Arena::Hit)) m_sound.sfx(byCue[qBound(0, e.cue, 7)]);
+        if (e.text.isEmpty()) return;
+        m_texts.push_back({ caption(e.text, e.good), e.at + QPointF(0, -46), 1.3 });
         if (m_texts.size() > 14) m_texts.removeFirst();
-        if (big) burst(at);
+        if (e.big) burst(e.at);
+    }
+
+    void openGuide() { m_guide = true; m_since.start(); update(); }
+    void closeGuide() {
+        m_guide = false;
+        m_since.start();
+        m_guard = 150;
+        for (int i = 0; i < 2; ++i) m_held[i] = m_tapped[i] = Keys();
+        if (m_stage == Stage::Count) m_count = 3;
+        update();
     }
 
     void frame() {
@@ -283,7 +366,7 @@ private:
             if ((m_lost += dt) < 0.5 && m_stage == Stage::Count) grabKeys();      // 剛從選單開局：把鍵盤要過來
         } else m_lost = 0;
         const bool pause = !focus && !online && m_lost > 0.3;
-        if (pause != m_paused) { m_paused = pause; m_pausedFor = 0; update(); }
+        if (pause != m_paused) { m_paused = pause; m_pausedFor = 0; if (pause) m_sound.hush(); update(); }
         letThrough(!focus && online && m_lost > 0.3);             // 連線時人去做別的事，不要擋住他的滑鼠
         if (m_paused) {
             if ((m_pausedFor += dt) > kPauseLimit) m_g->stop();
@@ -292,7 +375,9 @@ private:
         CourtSim &sim = m_g->m_sim;
         Arena &arena = m_g->m_arena;
         const bool useArena = m_g->useArena();
+        if (m_guide) return;                                      // 還在看玩法：等他按鍵
         if (m_stage == Stage::Count) {
+            if (const int n = int(std::ceil(m_count)); n < m_beep) { m_beep = n; m_sound.sfx(GameSound::Count); }
             if ((m_count -= dt) <= 0 && !m_g->remote()) m_stage = Stage::Play;
             m_count = qMax(m_count, 0.01);
             m_moved += QRect(QPoint(0, 0), size());
@@ -316,13 +401,13 @@ private:
                     else if (m_g->m_mode == PetGame::Mode::Cpu) in[1] = arena.think(1, m_g->m_level);
                     const int before = arena.score[0];
                     arena.step(in);
-                    for (const auto &e : arena.events) pop(e.text, e.at, e.good, e.big);
+                    for (const auto &e : arena.events) pop(e);
                     sent += arena.events;
                     if (!m_g->duel() && arena.score[0] != before) m_g->scored();
                 } else {
                     sim.step(k);
                     for (const auto &e : sim.events) {
-                        pop(e.text, e.at, e.good, e.good && (e.pts > 1 || m_g->m_sport != Sport::Badminton));
+                        pop({ e.text, e.at, e.good, e.good && (e.pts > 1 || m_g->m_sport != Sport::Badminton) });
                         if (e.pts) m_g->scored();
                     }
                 }
@@ -331,6 +416,8 @@ private:
             if (stepped && m_g->m_mode == PetGame::Mode::Net) m_g->sendState(sent);
             if (useArena ? arena.over && (m_overFor += dt) > (m_g->duel() ? 0.9 : 0) : m_g->m_left <= 0) { m_g->finish(); return; }
         }
+        if (m_stage == Stage::Play && !m_music) { m_music = true; m_sound.sfx(GameSound::Go); }
+        if (m_stage == Stage::Play && useArena && m_g->m_sport == Sport::Rhythm && !arena.over) m_sound.follow(arena.time);
         for (auto &q : m_parts) { q.pos += q.vel * dt; q.vel.ry() += 900 * dt; q.life -= dt; }
         for (auto &t : m_texts) { t.pos.ry() -= 46 * dt; t.life -= dt; }
         m_parts.erase(std::remove_if(m_parts.begin(), m_parts.end(), [](const Part &q) { return q.life <= 0; }), m_parts.end());
@@ -377,7 +464,7 @@ private:
         for (const Txt &x : m_texts) add(QRectF(qBound(0.0, x.pos.x() - 200, C::W - 400), x.pos.y() - 26, 400, 52));
         // 時間、分數、按鍵、排行只有變了才重畫
         const Keys h = both(false);
-        const QVector<int> hud{ m_g->remaining(), m_g->score(), m_g->m_arena.score[0], m_g->m_arena.score[1], m_g->m_arena.golden, h.left, h.right, h.up, h.down, hasKeys(), m_hover };
+        const QVector<int> hud{ m_g->remaining(), m_g->score(), m_g->m_arena.score[0], m_g->m_arena.score[1], m_g->m_arena.golden, h.left, h.right, h.up, h.down, hasKeys(), m_hover, m_g->muted() };
         if (hud != m_hud || m_board != m_g->board()) {
             m_hud = hud;
             m_board = m_g->board();
@@ -461,7 +548,7 @@ private:
     }
     // foot＝腳底中央
     void drawPet(QPainter &p, const QString &species, const QString &action, bool flip, const QPointF &foot, double sx = 1, double sy = 1, double turn = 0) {
-        const QPixmap pm = sprite(species, action, int(m_g->m_sim.time * 8) % 8, flip);
+        const QPixmap pm = sprite(species, action, int((m_g->useArena() ? m_g->m_arena.time : m_g->m_sim.time) * 8) % 8, flip);
         p.save();
         p.translate(foot);
         if (turn != 0) { p.translate(0, -32); p.rotate(turn); p.translate(0, 32); }
@@ -604,7 +691,7 @@ private:
         const double cap = 36, gap = 10, sep = 34;
         const QString t[] = { QString::fromUtf8(h.move), QString::fromUtf8(h.up), QString::fromUtf8(h.down) };
         const int n = h.up ? 3 : 1;
-        double w = cap * 4 + (h.up ? 6 + gap * 3 : 18 + gap) + sep * n + 120;
+        double w = cap * 4 + (h.up ? 6 + gap * 3 : 18 + gap) + sep * n + 120 + 124;
         for (int i = 0; i < n; ++i) w += fm.horizontalAdvance(t[i]);
         double x = (C::W - w) / 2;
         const double y = C::Floor + 27;
@@ -625,6 +712,12 @@ private:
         p.drawRoundedRect(m_quit, 20, 20);
         p.setPen(Qt::white);
         p.drawText(m_quit, Qt::AlignCenter, QStringLiteral("Esc 結束"));
+        m_mute = m_quit.translated(130, 0);
+        p.setPen(Qt::NoPen);
+        p.setBrush(m_hover == kSound ? m_look.accent : QColor(0, 0, 0, 90));
+        p.drawRoundedRect(m_mute, 20, 20);
+        p.setPen(Qt::white);
+        p.drawText(m_mute, Qt::AlignCenter, m_g->muted() ? QStringLiteral("M 靜音中") : QStringLiteral("M 聲音"));
         if (!hasKeys() && m_stage == Stage::Play) pill(p, QPointF(C::W / 2, 330), back());                 // 連線時不能暫停，提醒怎麼拿回鍵盤
     }
 
@@ -642,13 +735,13 @@ private:
     void drawPaused(QPainter &p) { pill(p, QPointF(width() / 2.0, 40), QStringLiteral("遊戲暫停中，剩 %1 秒。點這裡，或").arg(m_g->remaining()) + back()); }
 
     // ── 選遊戲與對手／這一局的結果 ──
-    enum { kMode0 = 0, kGame0 = 10, kStart = 40, kClose = 41 };
-    struct Layout { QRectF card, start, close; QVector<QRectF> modes, games; double top = 0; };
+    enum { kMode0 = 0, kGame0 = 10, kStart = 40, kClose = 41, kHow = 42, kSound = 43 };
+    struct Layout { QRectF card, start, how, close; QVector<QRectF> modes, games; double top = 0; };
     Layout pickLayout() const {
         Layout l;
         const int rows = m_result.size();
         const double head = rows ? 40 + (rows - 1) * 27 + 10 : 0;
-        const double w = 880, h = 24 + head + 46 + 16 + 2 * 142 + 12 + 16 + 46 + 22;
+        const double w = 1010, h = 24 + head + 46 + 16 + 2 * 142 + 12 + 16 + 46 + 22;
         l.card = QRectF((C::W - w) / 2, (C::H - h) / 2, w, h);
         l.top = l.card.top() + 24;
         double y = l.top + head;
@@ -656,19 +749,22 @@ private:
         const double mw = (w - 56 - (n - 1) * 8) / n;
         for (int i = 0; i < n; ++i) l.modes << QRectF(l.card.left() + 28 + i * (mw + 8), y, mw, 46);
         y += 62;
-        for (int i = 0; i < kSportCount; ++i) l.games << QRectF(l.card.left() + 28 + i % 4 * 209, y + i / 4 * 154, 197, 142);
+        for (int i = 0; i < kSportCount; ++i) l.games << QRectF(l.card.left() + 28 + i % kCols * 193.4, y + i / kCols * 154, 181, 142);
         y += 2 * 142 + 12 + 16;
-        l.start = QRectF(l.card.right() - 28 - 210, y, 210, 46);
-        l.close = QRectF(l.start.left() - 12 - 110, y, 110, 46);
+        l.start = QRectF(l.card.right() - 28 - 190, y, 190, 46);
+        l.how = QRectF(l.start.left() - 12 - 100, y, 100, 46);
+        l.close = QRectF(l.how.left() - 12 - 90, y, 90, 46);
         return l;
     }
     int hit(const QPointF &px) const {
         const QPointF q = world().inverted().map(px);
-        if (m_stage != Stage::Pick) return m_quit.contains(q) ? kClose : -1;
+        if (m_guide) return -1;
+        if (m_stage != Stage::Pick) return m_quit.contains(q) ? kClose : m_mute.contains(q) ? kSound : -1;
         const Layout l = pickLayout();
         if (l.close.contains(q)) return kClose;
         if (m_g->joined()) return -1;                             // 客人只能等主持人選
         if (l.start.contains(q)) return kStart;
+        if (l.how.contains(q)) return kHow;
         for (int i = 0; i < l.modes.size(); ++i) if (l.modes[i].contains(q)) return kMode0 + i;
         for (int i = 0; i < l.games.size(); ++i) if (l.games[i].contains(q)) return kGame0 + i;
         return -1;
@@ -687,21 +783,87 @@ private:
         if (m_g->joined()) return;
         const int modes = m_g->modes().size();
         const int d = k == Qt::Key_Right || k == Qt::Key_D ? 1 : k == Qt::Key_Left || k == Qt::Key_A ? -1 : 0;
-        if (k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Space) go();
+        if (k == Qt::Key_Return || k == Qt::Key_Enter || k == Qt::Key_Space) foot();
         else if (k == Qt::Key_Down || k == Qt::Key_S) {
-            if (m_row == 3) { go(); return; }
-            if (m_row == 1) m_pick += 4;
-            else if (m_row == 0) m_pick %= 4;
+            if (m_row == 3) { foot(); return; }
+            if (m_row == 1) m_pick += kCols;
+            else if (m_row == 0) m_pick %= kCols;
+            m_foot = FootStart;
             ++m_row;
         } else if (k == Qt::Key_Up || k == Qt::Key_W) {
             if (m_row == 0) return;
-            if (m_row == 2) m_pick -= 4;
-            else if (m_row == 3 && m_pick < 4) m_pick += 4;
+            if (m_row == 2) m_pick -= kCols;
+            else if (m_row == 3 && m_pick < kCols) m_pick += kCols;
             --m_row;
         } else if (d) {
             if (m_row == 0) chooseMode((m_g->modeIndex() + d + modes) % modes);
-            else if (m_row < 3) m_pick = m_pick / 4 * 4 + (m_pick % 4 + d + 4) % 4;
+            else if (m_row < 3) m_pick = m_pick / kCols * kCols + (m_pick % kCols + d + kCols) % kCols;
+            else m_foot = Foot((m_foot - d + 3) % 3);
         }
+    }
+
+    void foot() {
+        if (m_row < 3 || m_foot == FootStart) go();
+        else if (m_foot == FootHow) openGuide();
+        else m_g->stop();
+    }
+
+    // 玩法：目標、每個按鍵做什麼、一個小技巧
+    void drawGuide(QPainter &p, Sport s, bool solo) {
+        const Guide g = guideOf(s, solo);
+        p.setFont(font(19));
+        const double w = 820, rowH = 46;
+        const QString goal = QString::fromUtf8(g.goal);
+        const double goalH = QFontMetricsF(font(19)).boundingRect(QRectF(0, 0, w - 80, 400), Qt::TextWordWrap, goal).height() + 6;
+        const double h = 26 + 62 + goalH + 14 + g.moves.size() * rowH + 12 + 44 + 14 + 44 + 24;
+        const QRectF card((C::W - w) / 2, (C::H - h) / 2, w, h);
+        p.setPen(QPen(m_look.border, 2));
+        p.setBrush(m_look.bg);
+        p.drawRoundedRect(card, 34, 34);
+        double y = card.top() + 26;
+        GameArt::icon(p, s, { card.left() + 68, y + 25 }, 24);
+        p.setPen(m_look.accent);
+        p.setFont(font(28, true));
+        p.drawText(QRectF(card.left() + 112, y, w - 150, 50), Qt::AlignVCenter | Qt::AlignLeft, PetGame::sportName(s));
+        y += 62;
+        p.setPen(m_look.ink);
+        p.setFont(font(19));
+        p.drawText(QRectF(card.left() + 40, y, w - 80, goalH), Qt::TextWordWrap, goal);
+        y += goalH + 14;
+        for (const auto &m : g.moves) {
+            double x = card.left() + 40;
+            p.setFont(font(17, true));
+            for (const char *c = m.first; *c; ++c) {
+                const int key = *c == '<' ? Qt::Key_Left : *c == '>' ? Qt::Key_Right : *c == '^' ? Qt::Key_Up : *c == 'v' ? Qt::Key_Down : 0;
+                if (key) { GameArt::keycap(p, { x, y + 5, 34, 34 }, key, false, m_look.ink, m_look.accent); x += 40; continue; }
+                const QString word = *c == '+' ? QStringLiteral("加") : *c == '2' ? QStringLiteral("連點") : QStringLiteral("按住");
+                const double tw = QFontMetricsF(p.font()).horizontalAdvance(word);
+                p.setPen(m_look.muted);
+                p.drawText(QRectF(x, y, tw + 4, 44), Qt::AlignVCenter | Qt::AlignLeft, word);
+                x += tw + 10;
+            }
+            p.setPen(m_look.ink);
+            p.setFont(font(18, true));
+            p.drawText(QRectF(card.left() + 230, y, w - 270, 44), Qt::AlignVCenter | Qt::AlignLeft, QString::fromUtf8(m.second));
+            y += rowH;
+        }
+        y += 12;
+        const QRectF tip(card.left() + 40, y, w - 80, 44);
+        p.setPen(Qt::NoPen);
+        p.setBrush(m_look.hover);
+        p.drawRoundedRect(tip, 22, 22);
+        p.setPen(m_look.ink);
+        p.setFont(font(17));
+        p.drawText(tip.adjusted(22, 0, -16, 0), Qt::AlignVCenter | Qt::AlignLeft, QStringLiteral("小技巧：") + QString::fromUtf8(g.tips[0]));
+        y += 58;
+        const bool ready = m_stage == Stage::Count;
+        const QRectF ok(card.center().x() - 150, y, 300, 44);
+        p.setPen(Qt::NoPen);
+        p.setBrush(m_look.accent);
+        p.drawRoundedRect(ok, 22, 22);
+        p.setPen(Qt::white);
+        p.setFont(font(18, true));
+        p.drawText(ok, Qt::AlignCenter, ready ? QStringLiteral("按任意鍵開始") : QStringLiteral("按任意鍵回選單"));
     }
 
     void drawPick(QPainter &p) {
@@ -754,7 +916,7 @@ private:
             double x = foot.left();
             for (int k : { Qt::Key_Left, Qt::Key_Right, Qt::Key_Up, Qt::Key_Down }) { GameArt::keycap(p, { x, foot.top() + 7, 32, 32 }, k, false, m_look.ink, m_look.accent); x += 38; }
             p.setPen(m_look.muted);
-            p.drawText(QRectF(x + 8, foot.top(), foot.right() - x - 8, 46), Qt::AlignVCenter | Qt::AlignLeft, m_row == 3 ? QStringLiteral("再按一次 ↓ 開始") : QStringLiteral("選擇，也可以用滑鼠點"));
+            p.drawText(QRectF(x + 8, foot.top(), foot.right() - x - 8, 46), Qt::AlignVCenter | Qt::AlignLeft, m_row == 3 ? (m_foot == FootStart ? QStringLiteral("再按一次 ↓ 開始") : m_foot == FootHow ? QStringLiteral("再按一次 ↓ 看玩法") : QStringLiteral("再按一次 ↓ 關閉")) : QStringLiteral("選擇，也可以用滑鼠點"));
         }
         auto button = [&](const QRectF &r, const QString &t, bool strong, bool hot, bool focus) {
             p.setPen(focus ? QPen(m_look.ink, 4) : QPen(strong ? m_look.accent : m_look.line, 2));
@@ -764,8 +926,9 @@ private:
             p.setFont(font(18, true));
             p.drawText(r, Qt::AlignCenter, t);
         };
-        button(l.close, QStringLiteral("關閉"), false, m_hover == kClose, false);
-        if (!guest) button(l.start, m_result.isEmpty() ? QStringLiteral("開始") : m_pick == int(m_g->m_sport) ? QStringLiteral("再玩一局") : QStringLiteral("玩這個"), true, m_hover == kStart, m_row == 3);
+        button(l.close, QStringLiteral("關閉"), false, m_hover == kClose, m_row == 3 && m_foot == FootClose);
+        if (!guest) button(l.how, QStringLiteral("玩法"), false, m_hover == kHow, m_row == 3 && m_foot == FootHow);
+        if (!guest) button(l.start, m_result.isEmpty() ? QStringLiteral("開始") : m_pick == int(m_g->m_sport) ? QStringLiteral("再玩一局") : QStringLiteral("玩這個"), true, m_hover == kStart, m_row == 3 && m_foot == FootStart);
     }
 
     PetGame *m_g;
@@ -778,7 +941,12 @@ private:
     double m_acc = 0, m_count = 3, m_lost = 0, m_pausedFor = 0, m_overFor = 0;
     bool m_paused = false, m_hotkey = false, m_backPick = false, m_hadKeys = false;
     int m_pick = 0, m_row = 1, m_hover = -1;                      // m_row：0 對手、1–2 遊戲、3 開始
-    QRectF m_quit;
+    QRectF m_quit, m_mute;
+    GameSound m_sound;
+    int m_guard = 700;                                            // 剛換畫面，這麼久（毫秒）之內不收按鍵
+    int m_beep = 4;                                               // 倒數響到第幾聲
+    bool m_music = false, m_guide = false;                        // 開場音響過了；正在看玩法
+    Foot m_foot = FootStart;
     QString m_note;
     QRegion m_board0;
     QPixmap m_back;
@@ -826,7 +994,7 @@ PetGame::~PetGame() { leave(); delete m_field; }
 
 namespace {
 struct Named { const char *key, *name; };
-const Named kNamed[kSportCount] = { { "basket", "籃球" }, { "soccer", "足球" }, { "badminton", "羽球" }, { "snake", "貪食蛇" }, { "coins", "搶金幣" }, { "rhythm", "跟節拍" }, { "run", "障礙賽跑" }, { "blocks", "疊方塊" } };
+const Named kNamed[kSportCount] = { { "basket", "籃球" }, { "soccer", "足球" }, { "badminton", "羽球" }, { "snake", "貪食蛇" }, { "coins", "搶金幣" }, { "rhythm", "跟節拍" }, { "run", "障礙賽跑" }, { "blocks", "疊方塊" }, { "sumo", "推擠相撲" }, { "paint", "塗地盤" } };
 QString rowsText(int a, int b) { return QStringLiteral("%1：%2").arg(a).arg(b); }
 }
 QString PetGame::sportName(Sport s) { return QString::fromUtf8(kNamed[int(s)].name); }
@@ -856,6 +1024,9 @@ int PetGame::modeIndex() const {
     for (int i = 0; i < m.size(); ++i) if (m[i].first == m_choice) return i;
     return 0;
 }
+bool PetGame::muted() const { return m_pet->setting("gameMute", false).toBool(); }
+void PetGame::setMuted(bool on) { m_pet->setSetting("gameMute", on); }
+
 void PetGame::setMode(Mode m) {
     m_choice = m;
     m_pet->setSetting("gameMode", int(m));
@@ -914,6 +1085,7 @@ void PetGame::begin(Sport s, Mode mode, int secs, quint32 seed) {
     if (mode != Mode::Net) m_me = 0;
     m_left = qBound(10, secs, 300);
     if (!seed) seed = QRandomGenerator::global()->generate() | 1u;
+    m_seed = seed;
     m_sim.reset(s, seed);
     m_arena.reset(s, duel() ? 2 : 1, seed, duel() && secs == 60 ? Arena::duelSecs(s) : m_left);
     m_myName = hosting() || !joined() || m_myName.isEmpty() ? clean(m_pet->m_name) : m_myName;
@@ -951,6 +1123,11 @@ void PetGame::abortDuel(const QString &why) {
     m_field->open(GameField::Stage::Pick);
 }
 
+QString PetGame::tip() const {
+    const auto tips = guideOf(m_sport, !duel()).tips;
+    return QStringLiteral("小技巧：") + QString::fromUtf8(tips[QRandomGenerator::global()->bounded(int(tips.size()))]);
+}
+
 void PetGame::finish() {
     m_active = false;
     QStringList lines;
@@ -974,9 +1151,11 @@ void PetGame::finish() {
             }
             lines << more;
         }
+        if (m_mode == Mode::Local || w != m_me) lines << tip();
         if (hosting()) broadcast("{\"t\":\"end\"}\n");
         m_field->setResult(lines);
         m_field->open(GameField::Stage::Pick);
+        m_field->ending(m_mode == Mode::Local || m_me < 0 || w == m_me ? 1 : w < 0 ? 0 : -1);
         return;
     }
     const int score = this->score();
@@ -987,9 +1166,10 @@ void PetGame::finish() {
     if (m_board.size() > 1) {
         auto rows = m_board;
         std::sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
-        for (int i = 0; i < rows.size() && i < 6; ++i) lines << QStringLiteral("%1. %2　%3 分").arg(i + 1).arg(rows[i].first).arg(rows[i].second);
+        for (int i = 0; i < rows.size() && i < 5; ++i) lines << QStringLiteral("%1. %2　%3 分").arg(i + 1).arg(rows[i].first).arg(rows[i].second);
     } else {
         lines << (record && score ? QStringLiteral("新紀錄！累積積分 %1").arg(points()) : QStringLiteral("最佳 %1 分，累積積分 %2").arg(best(m_sport)).arg(points()));
+        lines << tip();
     }
     if (hosting()) {
         QJsonArray arr;
@@ -998,6 +1178,7 @@ void PetGame::finish() {
     }
     m_field->setResult(lines);
     m_field->open(GameField::Stage::Pick);
+    m_field->ending(record ? 1 : 0);
 }
 
 void PetGame::scored() {
@@ -1196,7 +1377,7 @@ void PetGame::onGuestLine(const QByteArray &line) {
         QVector<Arena::Event> ev;
         for (const QJsonValue &v : o.value("ev").toArray()) {
             const QJsonArray a = v.toArray();
-            if (a.size() == 5 && ev.size() < 12) ev.push_back({ a[0].toString().left(24), { qBound(0.0, a[1].toDouble(), Arena::W), qBound(0.0, a[2].toDouble(), Arena::Floor) }, a[3].toBool(), a[4].toBool() });
+            if (a.size() == 6 && ev.size() < 12) ev.push_back({ a[0].toString().left(24), { qBound(0.0, a[1].toDouble(), Arena::W), qBound(0.0, a[2].toDouble(), Arena::Floor) }, a[3].toBool(), a[4].toBool(), qBound(0, a[5].toInt(), int(Arena::Quiet)) });
         }
         Arena next;
         if (next.load(QByteArray::fromBase64(o.value("d").toString().toLatin1())) && next.sport == m_sport && next.players == 2) {
@@ -1259,7 +1440,7 @@ void PetGame::sendKeys(const Keys &k) {
 
 void PetGame::sendState(const QVector<Arena::Event> &events) {
     QJsonArray ev;
-    for (const auto &e : events) ev.append(QJsonArray{ e.text, qRound(e.at.x()), qRound(e.at.y()), e.good, e.big });
+    for (const auto &e : events) ev.append(QJsonArray{ e.text, qRound(e.at.x()), qRound(e.at.y()), e.good, e.big, e.cue });
     const QByteArray line = QJsonDocument(QJsonObject{ { "t", "s" }, { "d", QString::fromLatin1(m_arena.save().toBase64()) }, { "ev", ev } }).toJson(QJsonDocument::Compact) + "\n";
     for (const Peer &p : m_peers)                                 // 網路塞住時跳過，不要越積越多
         if (!p.name.isEmpty() && p.sock->state() == QAbstractSocket::ConnectedState && p.sock->bytesToWrite() < 65536) p.sock->write(line);

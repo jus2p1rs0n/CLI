@@ -203,10 +203,10 @@ QPointF CourtSim::loft(const QPointF &from, double tx, double degrees) {
     return v;
 }
 
-bool CourtSim::smashTo(const QPointF &from, double tx, QPointF *v) {
+bool CourtSim::smashTo(const QPointF &from, double tx, QPointF *v, double speed) {
     for (; tx < W - 20; tx += 30) {                               // 太陡會掛網：往後場移，直到過得去
         const QPointF d(tx - from.x(), Floor - from.y());
-        *v = d / std::hypot(d.x(), d.y()) * 1500;
+        *v = d / std::hypot(d.x(), d.y()) * speed;
         bool ok;
         const double x = lands(from, *v, &ok);
         if (ok && x < W - 10) return true;

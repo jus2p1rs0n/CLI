@@ -20,12 +20,12 @@ add_executable(coolqml WIN32
     deskpet.cpp
     petdash.cpp
     petmenu.cpp petshow.cpp
-    petgame.cpp courtsim.cpp arena.cpp arena_ai.cpp arenaview.cpp
+    petgame.cpp courtsim.cpp arena.cpp arena_ai.cpp arenaview.cpp gamesound.cpp
     appupdater.cpp
 )
 target_link_libraries(coolqml PRIVATE
     Qt6::Core Qt6::Gui Qt6::GuiPrivate Qt6::Widgets Qt6::Qml Qt6::Quick
-    Qt6::QuickControls2 Qt6::WebEngineWidgets Qt6::WebEngineQuick Qt6::WebChannel Qt6::WebChannelQuick Qt6::Network Crypt32
+    Qt6::QuickControls2 Qt6::WebEngineWidgets Qt6::WebEngineQuick Qt6::WebChannel Qt6::WebChannelQuick Qt6::Network Crypt32 winmm
 )
 target_include_directories(coolqml PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 

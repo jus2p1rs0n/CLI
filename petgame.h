@@ -1,5 +1,5 @@
 #pragma once
-// 寵物小遊戲：八種，全部用上下左右玩，選單也可以用滑鼠點。規則在 arena 與 courtsim，畫面在 arenaview。
+// 寵物小遊戲：十種，全部用上下左右玩，選單也可以用滑鼠點。規則在 arena 與 courtsim，畫面在 arenaview。
 // 可以對電腦、兩人同一台、區域網路連線對打，或單人計分（連線時大家一起比分數）。
 #include "arena.h"
 #include <QObject>
@@ -33,6 +33,8 @@ public:
     int modeIndex() const;
     void setMode(Mode m);
     QString subtitle(Sport s) const;                        // 選單上每種遊戲底下那行字
+    bool muted() const;
+    void setMuted(bool on);
     QString play(Sport s);                                  // 照目前選的對手開始；不能開始時回傳原因
 
     void start(Sport s);
@@ -65,6 +67,7 @@ private:
 
     void enter();
     void finish();
+    QString tip() const;
     void begin(Sport s, Mode mode, int secs, quint32 seed);
     bool duel() const { return m_mode != Mode::Solo; }
     bool useArena() const { return duel() || Arena::hasSolo(m_sport); }
@@ -96,6 +99,7 @@ private:
     QTcpSocket *m_duelSock = nullptr;
     int m_turn = 0;
     Keys m_netHeld, m_netTapped;
+    quint32 m_seed = 1;
     double m_left = 0;                                      // 剩餘秒數；暫停時不會走
     bool m_bot = false;                                     // 測試：COOL_GAME_BOT
     Keys m_botKeys;

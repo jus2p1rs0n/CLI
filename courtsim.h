@@ -6,8 +6,8 @@
 #include <QVector>
 
 // 前三種是球類；足球與羽球的單人練習在這裡，其他全部在 arena
-enum class Sport { Basket, Soccer, Badminton, Snake, Coins, Rhythm, Run, Blocks };
-constexpr int kSportCount = 8;
+enum class Sport { Basket, Soccer, Badminton, Snake, Coins, Rhythm, Run, Blocks, Sumo, Paint };
+constexpr int kSportCount = 10;
 
 struct Keys { bool left = false, right = false, up = false, down = false; };
 
@@ -52,7 +52,7 @@ public:
     static void fly(QPointF &p, QPointF &v);
     static double lands(QPointF p, QPointF v, bool *clears);
     static QPointF loft(const QPointF &from, double tx, double degrees);
-    static bool smashTo(const QPointF &from, double tx, QPointF *v);      // 往右殺；往左的話先左右翻轉
+    static bool smashTo(const QPointF &from, double tx, QPointF *v, double speed = 1500);      // 往右殺；往左的話先左右翻轉
 
 private:
     double rnd(double a, double b);

@@ -17,8 +17,9 @@ void keycap(QPainter &p, const QRectF &r, int key, bool down, const QColor &ink,
 void icon(QPainter &p, Sport s, const QPointF &c, double r);           // 選單上的圖示
 void arrow(QPainter &p, const QPointF &c, double r, int lane, const QColor &fill, const QColor &edge);      // 0 左 1 下 2 上 3 右
 void coin(QPainter &p, const QPointF &c, double r, int kind);
+void bucket(QPainter &p, const QPointF &c, double r);
 void hoop(QPainter &p, double x, double y, bool right, bool front);
-void goal(QPainter &p, bool right);
+void goal(QPainter &p, bool right, double height = CourtSim::GoalH);
 void net(QPainter &p);
 }
 
@@ -41,4 +42,5 @@ private:
     double lane(const Arena &a, int i) const { return a.players == 1 ? Arena::W / 2 : i ? Arena::W - 320 : 320; }
     double ground(const Arena &a, int i) const { return a.players == 2 && i == 0 ? Arena::Floor - 270 : Arena::Floor; }
     QByteArray m_sig;
+    mutable QVector<quint8> m_tiles;                                   // 塗地盤上一次畫的顏色
 };

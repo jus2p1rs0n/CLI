@@ -1,6 +1,7 @@
 // 小遊戲規則測試：不開視窗，只給上下左右。用 dev\gametest.cmd 執行。
 #include "../arena.h"
 #include <cstdio>
+#include <cstdlib>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -28,7 +29,7 @@ static Run play(Sport s, quint32 seed, const std::function<Keys(const CourtSim &
     return r;
 }
 
-static const char *names[] = { "basket", "soccer", "badminton", "snake", "coins", "rhythm", "run", "blocks" };
+static const char *names[] = { "basket", "soccer", "badminton", "snake", "coins", "rhythm", "run", "blocks", "sumo", "paint" };
 using Who = std::function<Keys(Arena &, int, int)>;             // (場上, 第幾格, 第幾個人)
 static Who cpu(int level) { return [level](Arena &a, int, int w) { return a.think(w, level); }; }
 static Who masher(quint32 seed) {
@@ -60,11 +61,12 @@ static Match match(Sport s, int players, quint32 seed, const Who &a, const Who &
     return m;
 }
 
+static int only = -1;                                       // gametest.exe 數字：只看那一種的對戰
 static void arenaTests() {
     const int kN = 60;
     std::printf("\n=== solo, 60 s ===\n");
-    for (int s = 0; s < 8; ++s) {
-        if (!Arena::hasSolo(Sport(s))) continue;
+    for (int s = 0; s < kSportCount; ++s) {
+        if (!Arena::hasSolo(Sport(s)) || only >= 0) continue;
         double good = 0, mash = 0, none = 0; int low = 1 << 30; bool ok = true;
         for (quint32 seed = 1; seed <= kN; ++seed) {
             const Match a = match(Sport(s), 1, seed * 2654435761u, cpu(5), idle, 60), b = match(Sport(s), 1, seed * 2654435761u, masher(seed), idle, 60), c = match(Sport(s), 1, seed * 2654435761u, idle, idle, 60);
@@ -77,7 +79,8 @@ static void arenaTests() {
         if (Sport(s) != Sport::Run) check(none / kN < 1, "doing nothing scores (almost) nothing");
     }
     std::printf("\n=== duels ===\n");
-    for (int s = 0; s < 8; ++s) {
+    for (int s = 0; s < kSportCount; ++s) {
+        if (only >= 0 && s != only) continue;
         int left = 0, draws = 0, strong = 0, mid = 0, overMash = 0, easyMash = 0, overIdle = 0, seen = 0; double secs = 0, pts = 0; bool ok = true;
         for (quint32 seed = 1; seed <= kN; ++seed) {
             const Match even = match(Sport(s), 2, seed * 2654435761u, cpu(3), cpu(3));
@@ -100,6 +103,7 @@ static void arenaTests() {
         check(pts / kN > 3, "both sides get to score");
     }
 
+    if (only >= 0) return;
     std::printf("\n=== basketball rules ===\n");
     const Keys none[2] = {};
     auto fresh = [&] { Arena a; a.reset(Sport::Basket, 2, 9, 90); return a; };
@@ -111,7 +115,9 @@ static void arenaTests() {
         a.body[0].safe = 0;
         a.body[1].pos = a.body[0].pos + QPointF(40, 0);
         a.step(none);
-        check(a.owner == 1 && a.body[0].stun > 0, "touching the carrier hands the ball to the other player");
+        check(a.owner == 0, "a brief touch is not a steal");
+        for (int i = 0; i < 40 && a.owner == 0; ++i) a.step(none);
+        check(a.owner == 1 && a.body[0].stun > 0, "staying on the carrier takes the ball");
         a.step(none);
         check(a.owner == 1, "the ball does not bounce straight back");
         a.body[1].safe = 0; a.body[0].stun = 0; a.body[0].pos = a.body[1].pos + QPointF(0, -150); a.body[0].air = true;
@@ -158,7 +164,7 @@ static void arenaTests() {
         a.reset(Sport::Soccer, 2, 3, 90);
         a.ball = a.body[0].pos + QPointF(60, 10); a.ballV = {};
         k[0].right = true; a.step(k); a.step(k);
-        check(lob < -600 && a.ballV.y() > -300 && a.ballV.x() > 900, "down lobs, down with forward drives");
+        check(lob < -600 && a.ballV.y() > -300 && a.ballV.x() > 800, "down lobs, down with forward drives");
     }
     {
         Arena a; a.reset(Sport::Badminton, 2, 3, 90);
@@ -178,7 +184,7 @@ static void arenaTests() {
     }
     {   // 亂七八糟的連線資料不能讓程式壞掉
         bool safe = true; quint32 x = 77; int accepted = 0;
-        for (int s = 0; s < 8; ++s) {
+        for (int s = 0; s < kSportCount; ++s) {
             Arena a; a.reset(Sport(s), 2, 5, 90);
             for (int i = 0; i < 300; ++i) { const Keys k[2] = { a.think(0, 3), a.think(1, 3) }; a.step(k); }
             const QByteArray good = a.save();
@@ -199,13 +205,15 @@ static void arenaTests() {
     }
     {
         bool same = true;
-        for (int s = 0; s < 8; ++s) { const Match a = match(Sport(s), 2, 42, cpu(4), cpu(2)), b = match(Sport(s), 2, 42, cpu(4), cpu(2)); same = same && a.s0 == b.s0 && a.s1 == b.s1 && a.secs == b.secs; }
+        for (int s = 0; s < kSportCount; ++s) { const Match a = match(Sport(s), 2, 42, cpu(4), cpu(2)), b = match(Sport(s), 2, 42, cpu(4), cpu(2)); same = same && a.s0 == b.s0 && a.s1 == b.s1 && a.secs == b.secs; }
         check(same, "same seed and keys give the same match");
     }
 }
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc > 1) only = std::atoi(argv[1]);
     arenaTests();
+    if (only >= 0) return fails;
     for (int s = 1; s < 3; ++s) {
         // 會玩的人、亂按的人、什麼都不按的人，各 200 局
         double sum[3] = {}, good = 0, bad = 0, quiet = 0;

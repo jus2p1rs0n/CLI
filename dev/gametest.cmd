@@ -6,4 +6,4 @@ set PATH=%QT%\bin;%PATH%
 cd /d "%~dp0.."
 if not exist build-test mkdir build-test
 cl /nologo /std:c++17 /Zc:__cplusplus /permissive- /EHsc /O2 /MD /utf-8 /I%QT%\include /I%QT%\include\QtCore /Fobuild-test\ /Febuild-test\gametest.exe dev\gametest.cpp courtsim.cpp arena.cpp arena_ai.cpp /link /LIBPATH:%QT%\lib Qt6Core.lib || exit /b 1
-build-test\gametest.exe
+build-test\gametest.exe %*
